@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS atlas_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS atlas_registrations (campaign TEXT NOT NULL, submission TEXT NOT NULL, code TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(campaign,submission));
 CREATE TABLE IF NOT EXISTS atlas_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS atlas_catalog (owner TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,source));
+CREATE TABLE IF NOT EXISTS atlas_ai_usage (day TEXT NOT NULL, owner TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,owner));
 """
 def utc():
     return datetime.now(timezone.utc).isoformat()
@@ -156,16 +157,26 @@ def validate_plan(body):
     require(isinstance(body.get("materials",{}),dict))
     require(money(body.get("expenses",0)))
     return body
-def catalog(kind, owner=None):
+def catalog(kind, owner=None, source_mode="sample"):
     path=ROOT/"tests"/"demo-events.json" if kind=="demo" else pathlib.Path(os.getenv("ATLAS_EVENTS", str(ROOT/"data"/"events.json")))
-    base=json.loads(path.read_text()) if path.exists() else []
-    if owner:
-        with db() as c: base.extend(json.loads(row[0]) for row in c.execute('SELECT payload FROM atlas_catalog WHERE owner=?',(owner,)).fetchall())
+    use_sample=kind=="demo" and source_mode=="sample"
+    base=json.loads(path.read_text()) if (use_sample or kind!="demo") and path.exists() else []
+    if owner and not use_sample:
+        with db() as c: base.extend(json.loads(row[0]) for row in c.execute("SELECT payload FROM atlas_catalog WHERE owner=?",(owner,)).fetchall())
     return base
+def reserve_ai(day,owner):
+    # Atomic reservations across Render restarts; record counts, not prompt content.
+    daily=int(os.getenv("ATLAS_AI_DAILY_LIMIT","50"))
+    session_limit=int(os.getenv("ATLAS_AI_SESSION_LIMIT","10"))
+    if min(daily,session_limit)<=0:raise ValueError("AI budget exhausted")
+    with db() as c:
+        for key,limit in (("__total__",daily),(owner,session_limit)):
+            row=c.execute("INSERT INTO atlas_ai_usage VALUES (?,?,1) ON CONFLICT(day,owner) DO UPDATE SET count=atlas_ai_usage.count+1 WHERE atlas_ai_usage.count<?",(day,key,limit))
+            if row.rowcount!=1:raise ValueError("AI budget exhausted")
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.4.2","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.4.3","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -267,19 +278,23 @@ def save_csv(request:Request,response:Response,body:dict):
 @app.post("/api/plan")
 def recommend(request:Request,response:Response,body:dict):
     owner,kind=session(request,response)
-    if kind=="demo": body["promotionStart"]="2027-01-18"
+    source_mode=body.get("sourceMode","sample" if kind=="demo" else "imported")
+    require(source_mode in ("sample","imported"),"Выберите источник данных")
+    if kind!="demo":source_mode="imported"
+    if kind=="demo" and source_mode=="sample": body["promotionStart"]="2027-01-18"
     else:
         from zoneinfo import ZoneInfo
         body["promotionStart"]=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
     try:
-        result=plan(body,catalog(kind,owner))
+        result=plan(body,catalog(kind,owner,source_mode))
         result["demo"]=kind=="demo"
+        result["sourceMode"]=source_mode
         if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama") and len(result["channels"])>=2:
             try:
                 from ai_provider import rankChannels
                 entries=result["channels"]; short=entries[:8]
                 ctx={"eventType":body["eventType"],"topic":str(body.get("topic",""))[:300],"audience":body["audience"],"budget":body["budget"],"channels":[{"name":x.get("name"),"type":x.get("type"),"audience":x.get("audience"),"evidence":str(x.get("evidence") or "")[:240],"cost":x.get("cost")} for x in short]}
-                answer=rankChannels(ctx,owner)
+                answer=rankChannels(ctx,owner,reserve=reserve_ai)
                 result["channels"]=[short[i] for i in answer["order"]]+entries[len(short):]
                 result["mode"]="ai"
             except Exception:
@@ -398,7 +413,7 @@ def materials(request:Request,response:Response,body:dict):
     if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
         try:
             from ai_provider import draftMaterials
-            out=draftMaterials({"eventType":params["eventType"],"title":str(title)[:180],"topic":str(params.get("topic",""))[:300],"audience":params["audience"],"channelType":channel.get("type"),"tone":tone},owner)
+            out=draftMaterials({"eventType":params["eventType"],"title":str(title)[:180],"topic":str(params.get("topic",""))[:300],"audience":params["audience"],"channelType":channel.get("type"),"tone":tone},owner,reserve=reserve_ai)
             letter,post=out["letter"],out["post"];mode="ai"
         except Exception:pass
     return {"letter":letter+suffix,"post":post+suffix,"mode":mode,"reason":"Шаблон: ИИ не использован" if mode=="rules" else "Черновик модели; проверьте содержание перед отправкой"}

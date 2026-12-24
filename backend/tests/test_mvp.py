@@ -68,7 +68,10 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(len(self.a.get("/api/catalog").json()),1)
         self.assertEqual(self.b.get("/api/catalog").json(),[])
         params={"eventType":"Семинар","title":"Пицца-питч МФТИ","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-21","2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        params["sourceMode"]="imported"
         result=self.a.post("/api/plan",json=params).json()
+        self.assertEqual(result["sourceMode"],"imported")
+        self.assertEqual({x["id"] for x in result["eventReferences"]},{r["item"]["id"]})
         self.assertIn(r["item"]["id"],next(d for d in result["recommendedDates"] if d["date"]=="2027-01-25")["conflicts"])
         self.assertTrue(any(x["name"]=="@atlas_test_channel" for x in result["channels"]))
         self.a.post("/api/reset",json={})
@@ -92,7 +95,9 @@ class MVPTests(unittest.TestCase):
         self.assertEqual({x["review"] for x in cards},{"false","true"})
         self.assertNotIn("do-not-import",str(cards))
         params={"eventType":"Семинар","title":"Тест","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        params["sourceMode"]="imported"
         rec=self.a.post("/api/plan",json=params).json()
+        self.assertTrue(all(not x["title"].startswith("Демо") for x in rec["eventReferences"]))
         self.assertIn("Checked",[x["title"] for x in rec["eventReferences"]])
         self.assertNotIn("Review",[x["title"] for x in rec["eventReferences"]])
     def test_unique_channels_and_total_budget(self):
@@ -107,6 +112,17 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(self.a.post("/api/plans",json=body).status_code,400)
         body["selectedChannelIds"]=ids[:1]
         self.assertEqual(self.a.post("/api/plans",json=body).status_code,200)
+    def test_persistent_ai_limits(self):
+        day="2026-12-24"
+        with patch.dict(os.environ,{"ATLAS_AI_DAILY_LIMIT":"2","ATLAS_AI_SESSION_LIMIT":"1"}):
+            mvp.reserve_ai(day,"a")
+            with self.assertRaises(ValueError):mvp.reserve_ai(day,"a")
+            mvp.reserve_ai(day,"b")
+            with self.assertRaises(ValueError):mvp.reserve_ai(day,"c")
+            with mvp.db() as c:
+                rows=dict(c.execute("SELECT owner,count FROM atlas_ai_usage WHERE day=?",(day,)).fetchall())
+            self.assertEqual(rows,{"__total__":2,"a":1,"b":1})
+            mvp.reserve_ai("2026-12-25","a")
     def test_invalid_and_health(self):
         self.assertTrue(self.a.get("/api/health").json()["ok"])
         self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)

@@ -56,7 +56,17 @@ try{
  await b('Проверить CSV').click();await page.getByText('2 корректных по формату · 1 на проверке · 0 с ошибками').waitFor();
  await page.getByRole('checkbox',{name:/Проверил источники/}).check();await b('Импортировать CSV').click();await page.getByText('Добавлено: 2 · дубликаты: 0 · отклонено: 0').waitFor();
  assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,3);await shot('13-csv-import');
+ await b('Обзор').click();await b('Создать мероприятие').click();await b('Заполнить пример').click();await b('Мои источники').click();
+ await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await ready();
+ const importedPlans=await (await context.request.get(base+'/api/plans')).json();
+ const importedPlan=importedPlans.find(x=>x.recommendations.sourceMode==='imported');
+ assert.ok(importedPlan);assert.ok(importedPlan.recommendations.eventReferences.length>0);
+ assert.ok(importedPlan.recommendations.eventReferences.every(x=>x.id.startsWith('tg-')||x.id.startsWith('csv-')));
+ assert.ok(importedPlan.recommendations.eventReferences.every(x=>!x.title.includes('на проверке')));
+ await shot('14-imported-only');
+
 
  assert.deepEqual(errors,[]);
+ const cleanup=await context.request.post(base+'/api/reset',{data:{}});assert.equal(cleanup.status(),200);
  console.log(JSON.stringify({date:plan.selectedDate,channels:plan.selectedChannelIds.length,statistics:stats,planMode:plan.recommendations.mode,materialModes:modes,mobileChecks,elapsedSec:Math.round((Date.now()-started)/1000),errors}));
  }catch(e){console.error((await page.locator('body').innerText()).slice(0,3500));throw e}finally{await browser.close()}

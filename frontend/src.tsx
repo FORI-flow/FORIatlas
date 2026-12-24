@@ -34,9 +34,10 @@ const initial = {
   goal: "50",
   registrationUrl: "",
   fixedDate: false,
+  sourceMode: "sample",
 };
 type Fields = typeof initial;
-const blank: Fields = {...initial,title:'',topic:'',audience:'',venue:'',available:'',goal:'50'};
+const blank: Fields = {...initial,title:'',topic:'',audience:'',venue:'',available:'',goal:'50',sourceMode:'imported'};
 type Material = {letter:string;post:string;sent:boolean;tone:string;mode?:"ai"|"rules";versions?:{letter:string;post:string}[]};
 type Channel = {
   placement_permission?: "not_verified";
@@ -52,6 +53,7 @@ type Channel = {
 type Action = { date: string; title: string; editable: boolean; channelId?:string; done?:boolean };
 type Result = {
   mode: string;
+  sourceMode?:string;
   promotionStart?:string;
   recommendedDates: {
     date: string;
@@ -119,6 +121,7 @@ function parameters(f: Fields, slots: Slot[]) {
   }
   return {
     eventType,
+    sourceMode:f.sourceMode,
     start,
     end,
     budget,
@@ -570,7 +573,7 @@ function App() {
             <Menu />
           </button>
           <span>Офис студенческого предпринимательства</span>
-          <div className='row'><em>{sessionMode==='demo'?'Демо · тестовые данные':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(0)})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>Войти</button>}</div>
+          <div className='row'><em>{sessionMode==='demo'?'Демо · тестовая регистрация':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(0)})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>Войти</button>}</div>
         </header>
         <div className="row title">
           <h1>
@@ -605,6 +608,7 @@ function App() {
                   ? "ИИ · приоритет до 8 каналов"
                   : "Режим неизвестен"}
             </em>
+            <em>{c.recommendations.sourceMode==="imported"?"Мои источники":"Учебная афиша"}</em>
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
@@ -643,6 +647,7 @@ function App() {
                 <label>Цель, участников<input required type='number' min='1' max='100000' value={f.goal} onChange={e=>form({...f,goal:e.target.value})}/></label>
                 <label>Бюджет продвижения, ₽<input type='number' min='0' value={f.budget} onChange={e=>form({...f,budget:Number(e.target.value)})}/></label>
               </div>
+              {sessionMode==='demo'&&<div className='source-mode'><b>Источник событий и каналов</b><div className='segmented'><button type='button' className={f.sourceMode==='imported'?'primary':''} onClick={()=>form({...f,sourceMode:'imported'})}>Мои источники</button><button type='button' className={f.sourceMode==='sample'?'primary':''} onClick={()=>form({...f,sourceMode:'sample'})}>Учебная афиша</button></div><small>{f.sourceMode==='imported'?'Только загруженные карточки и ваши каналы; без вымышленных мероприятий.':'Тестовые события и каналы для демонстрации.'}</small><button className='text-button' type='button' onClick={()=>go(8)}>Добавить источники ↗</button></div>}
               <details className='advanced-fields'><summary>Дополнительные параметры</summary><div className='fields compact-fields'>
                 {([['city','Город'],['eventType','Тип мероприятия'],['format','Формат'],['cost','Стоимость площадки, ₽'],['own','Собственные каналы через запятую'],['registrationUrl','Ссылка регистрации']] as [keyof Fields,string][]).map(([k,label])=><label key={k}>{label}<input type={k==='cost'?'number':k==='registrationUrl'?'url':'text'} min={k==='cost'?0:undefined} value={String(f[k])} onChange={e=>form({...f,[k]:k==='cost'?Number(e.target.value):e.target.value})}/></label>)}
               </div></details>
@@ -667,7 +672,7 @@ function App() {
               <button disabled={!csvText} onClick={()=>run(async()=>{setCsvConfirm(false);setCsvPreview(await api('catalog/csv/preview',{text:csvText}))})}>Проверить CSV</button>
               {csvPreview&&<div className='import-preview'><h2>{csvName}</h2><p>{csvPreview.valid} корректных по формату · {csvPreview.pending} на проверке · {csvPreview.rejected} с ошибками</p><div className='csv-rows'>{csvPreview.cards.map((x,i)=><div className='line' key={i}><div><b>{x.title}</b><small>{x.start} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Источник ↗</a></div><em>{x.review==='false'?'Формат проверен':'На проверке'}</em></div>)}{csvPreview.rows.filter(x=>!x.accepted).map(x=><p className='subtle-warning' key={x.row}>Строка {x.row}: {x.errors.join('; ')}</p>)}</div><label className='confirmation-row'><input type='checkbox' checked={csvConfirm} onChange={e=>setCsvConfirm(e.target.checked)}/> Проверил источники и разрешаю импорт корректных строк</label><button className='primary' disabled={!csvConfirm||!csvPreview.valid} onClick={()=>run(async()=>{const out=await api('catalog/csv',{text:csvText,confirmed:true});setCatalog(await api('catalog'));setCsvText('');setCsvName('');setCsvPreview(null);setCsvConfirm(false);msg('Добавлено: '+out.imported+' · дубликаты: '+out.skipped+' · отклонено: '+out.rejected)})}>Импортировать CSV</button></div>}</details>
             </section>
-            <section><h2>Добавленные события</h2><p>Только записи вашей сессии. Они учитываются при новых рекомендациях дат и каналов.</p>{!catalog.length?<div className='empty-state'><CalendarDays size={28}/><b>Пока нет импортированных событий</b><small>Добавьте первый анонс.</small></div>:catalog.map(x=><div className='line' key={x.id}><div><b>{x.title}</b><small>{fmt(x.start)} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Источник ↗</a></div><em>{x.review==='true'?'На проверке':x.importKind==='csv'?'Импорт CSV':'Проверено вами'}</em></div>)}</section>
+            <section><h2>Добавленные события</h2><p>Только записи вашей сессии. При создании мероприятия выберите «Мои источники» — учебная афиша будет исключена.</p>{!catalog.length?<div className='empty-state'><CalendarDays size={28}/><b>Пока нет импортированных событий</b><small>Добавьте первый анонс.</small></div>:catalog.map(x=><div className='line' key={x.id}><div><b>{x.title}</b><small>{fmt(x.start)} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Источник ↗</a></div><em>{x.review==='true'?'На проверке':x.importKind==='csv'?'Импорт CSV':'Проверено вами'}</em></div>)}</section>
           </div>
         ) : !c ? (
           empty
@@ -728,7 +733,7 @@ function App() {
             )}
             {!!c.recommendations.sources?.length && (
               <section>
-                <details className="source-list"><summary>Источники событий ({c.recommendations.sources.length})</summary><small>В демо ссылки иллюстративные, не подтверждают внешнее мероприятие.</small>
+                <details className="source-list"><summary>Источники событий ({c.recommendations.sources.length})</summary><small>{c.recommendations.sourceMode==="imported"?"Ссылки из загруженных карточек; актуальность и условия нужно проверять.":"В учебной афише ссылки иллюстративные, не подтверждают внешнее мероприятие."}</small>
                 {c.recommendations.sources.filter(url => /^https?:\/\//.test(url)).map(url => (
                   <div className="line" key={url}>
                     <a href={url} target="_blank" rel="noreferrer">{url}</a>
