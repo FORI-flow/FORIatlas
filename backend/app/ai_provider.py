@@ -1,12 +1,15 @@
 """Optional model adapter. Only whitelisted structured context is sent."""
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
 from datetime import datetime, timezone
 
+logger=logging.getLogger("uvicorn.error")
 lock=threading.Lock()
 cache={}
 counts={}
@@ -39,18 +42,45 @@ def query(operation,context,session="anonymous"):
         if not account.isalnum() or not model.startswith("@cf/"):raise ValueError("invalid provider config")
         url=f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}"
         headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
-        payload={"messages":messages,"temperature":0.1,"max_tokens":450}
+        if operation=="rankChannels":
+            size=len(context["channels"])
+            schema={"type":"object","properties":{"order":{"type":"array","items":{"type":"integer","minimum":0,"maximum":size-1},"minItems":size,"maxItems":size}},"required":["order"],"additionalProperties":False}
+        else:
+            schema={"type":"object","properties":{"letter":{"type":"string"},"post":{"type":"string"}},"required":["letter","post"],"additionalProperties":False}
+        payload={"messages":messages,"temperature":0.1,"max_tokens":450,"response_format":{"type":"json_schema","json_schema":schema}}
     else:
         url="http://127.0.0.1:11434/api/chat"
         headers={"Content-Type":"application/json"}
         payload={"model":model,"messages":messages,"stream":False,"think":False,"format":"json","options":{"temperature":0.1,"num_predict":450}}
-    with urlopen(Request(url,data=json.dumps(payload).encode(),headers=headers),timeout=8) as response:
-        res=json.loads(response.read(65536))
+    try:
+        with urlopen(Request(url,data=json.dumps(payload).encode(),headers=headers),timeout=12) as response:
+            res=json.loads(response.read(65536))
+    except HTTPError as exc:
+        # Only numeric status/code, never response text, credentials, or input.
+        codes=[]
+        try:
+            errors=json.loads(exc.read(4096)).get("errors",[])
+            codes=[e["code"] for e in errors if isinstance(e,dict) and type(e.get("code")) is int][:3]
+        except Exception:
+            pass
+        logger.warning("AI %s provider HTTP %s, codes %s",operation,exc.code,codes)
+        raise ValueError("provider HTTP error") from None
+    except (URLError,TimeoutError):
+        logger.warning("AI %s provider connection failed",operation)
+        raise ValueError("provider connection error") from None
     if provider=="cloudflare":
         if not res.get("success"):raise ValueError("provider error")
         answer=res["result"]["response"]
     else:answer=res["message"]["content"]
-    answer=json.loads(answer) if isinstance(answer,str) else answer
+    if isinstance(answer,str):
+        answer=answer.strip()
+        if answer.startswith("```json") and answer.endswith("```"):
+            answer=answer[7:-3].strip()
+        try:
+            answer=json.loads(answer)
+        except json.JSONDecodeError:
+            logger.warning("AI %s invalid JSON",operation)
+            raise ValueError("invalid JSON") from None
     if not isinstance(answer,dict):raise ValueError("invalid response")
     if operation=="rankChannels":
         order=answer.get("order")
