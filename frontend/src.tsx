@@ -595,6 +595,10 @@ function App() {
     const message=value?.message||(item?(item.actions.find(a=>!a.done)?.title||'Проверьте результаты кампании'):'Создайте мероприятие: Atlas сравнит даты и поможет выбрать каналы продвижения.');
     return <div className={inline?'recommendation-strip':'advice-card insight-panel'}><div className="insight-content"><div className="ai-heading"><Sparkles size={18}/><b>Совет ИИ</b><em>{value?.mode==='ai'?'ИИ':value?.mode==='rules'?'Резерв · правила':item?'Готов к анализу':'Ожидает кампанию'}</em></div><p>{message}</p><small>{value?'Рекомендация, не гарантированный результат.':item?'Текущий следующий шаг из плана. Нажмите для анализа.':'ИИ не запускается без данных.'}</small></div><div className="insight-buttons">{item?<><button className="primary" onClick={()=>run(async()=>{const out=await api('advice',{campaignId:item.campaignId});setAdvice(old=>({...old,[item.campaignId]:out}))})}>{value?'Обновить совет':'Получить совет ИИ'}</button><button className="text-button" onClick={()=>go(value?.page===7&&!item.actions.some(a=>a.channelId)?3:(value?.page??(item.stage&&item.stage>=6?6:2)),i)}>{value?'Перейти к действию':'Открыть рекомендации'} <ArrowRight size={14}/></button></>:<button className="primary" onClick={()=>go(5)}>Создать мероприятие</button>}</div></div>
   }
+  function archiveLegacy(item:Campaign){
+    if(!window.confirm('Убрать «'+(item.params.title||item.params.eventType)+'» в архив? Данные и ссылки сохранятся.'))return;
+    run(async()=>{await api('archive',{campaignId:item.campaignId,archived:true});setList(old=>old.filter(x=>x.campaignId!==item.campaignId));idx(0);set(0);msg('Мероприятие в архиве. Восстановить можно в разделе «Кампании» → «Архив».')});
+  }
   const events = (
     <section>
       <h2>Мои мероприятия</h2>
@@ -615,7 +619,7 @@ function App() {
             </small>
           </div>
           <em>{x.stage===7?'Материалы':x.stage===6?'План':'В работе'}</em>
-          <button onClick={() => go(x.stage||2, i)}>Продолжить</button>
+          <div className="row"><button onClick={() => go(x.stage||2, i)}>Продолжить</button><button onClick={()=>archiveLegacy(x)}>В архив</button></div>
         </div>
       ))}
       {!list.length && <div className='empty-state'><h2>Подготовьте первую кампанию</h2><p>Выберите дату, найдите до двух каналов, получите план и отдельные ссылки.</p><button className='primary' onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример</button><button onClick={()=>{form(blank);setSlots([]);go(5)}}>Создать с нуля</button></div>}
@@ -698,7 +702,7 @@ function App() {
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
-        {page === 10 ? <CampaignWorkspace demo={sessionMode==="demo"} directory={directory} onLegacy={()=>go(0)}/> : page === 0 ? (
+        {page === 10 ? <CampaignWorkspace demo={sessionMode==="demo"} directory={directory} onLegacy={()=>go(0)} onArchiveChange={()=>load()}/> : page === 0 ? (
           <div className='workspace-grid'>
             <div className='workspace-left'>
               <section className='hero-card'>

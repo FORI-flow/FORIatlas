@@ -92,6 +92,31 @@ class CampaignTests(unittest.TestCase):
         with sqlite3.connect(self.db) as c:
             self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_links WHERE code='legacy'").fetchone()[0],1)
             self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE campaign='old'").fetchone()[0],1)
+    def test_archive_individual_campaign_and_legacy_event(self):
+        p=self.save(sample());cid=p["campaignId"];code=p["placements"][0]["code"]
+        q=self.save(sample());other=q["campaignId"]
+        out=self.a.post("/api/archive",json={"campaignId":cid,"archived":True})
+        self.assertEqual(out.status_code,200,out.text)
+        self.assertEqual([x["campaignId"] for x in self.a.get("/api/campaigns").json()],[other])
+        self.assertEqual(self.a.get("/api/archives").json()[0]["campaignId"],cid)
+        self.assertEqual(self.b.get("/api/archives").json(),[])
+        self.assertEqual(self.b.post("/api/archive",json={"campaignId":cid,"archived":False}).status_code,404)
+        self.assertEqual(self.b.get("/r/"+code,follow_redirects=False).status_code,302)
+        self.assertEqual(self.a.get("/api/campaigns/"+cid).status_code,200)
+        self.assertEqual(self.a.post("/api/archive",json={"campaignId":cid,"archived":False}).status_code,200)
+        self.assertEqual(len(self.a.get("/api/campaigns").json()),2)
+        params={"eventType":"Семинар","title":"МИРЭА ПИТЧ","topic":"Предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-25"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        rec=self.a.post("/api/plan",json=params).json();legacy=uuid.uuid4().hex
+        body=dict(campaignId=legacy,params=params,recommendations=rec,selectedDate=rec["recommendedDates"][0]["date"],selectedChannelIds=[],actions=rec["actions"],links={})
+        self.assertEqual(self.a.post("/api/plans",json=body).status_code,200)
+        self.assertEqual(self.a.post("/api/archive",json={"campaignId":legacy,"archived":True}).status_code,200)
+        self.assertEqual(self.a.get("/api/plans").json(),[])
+        self.assertEqual(self.a.get("/api/archives").json()[0]["title"],"МИРЭА ПИТЧ")
+        self.assertEqual(self.a.post("/api/archive",json={"campaignId":legacy,"archived":False}).status_code,200)
+        self.assertEqual(len(self.a.get("/api/plans").json()),1)
+        self.a.post("/api/archive",json={"campaignId":cid,"archived":True})
+        self.a.post("/api/reset",json={})
+        self.assertEqual(self.a.get("/api/archives").json(),[])
     def test_logout_keeps_owner_campaign(self):
         real=TestClient(mvp.app); real.post("/api/login",json={"password":"test-only"})
         p=self.save({**sample(),"registrationUrl":"https://example.org/reg"},real)

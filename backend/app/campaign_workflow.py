@@ -176,7 +176,7 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
         owner,_=session(request,response)
         with db() as c:
             out=[]
-            for row in c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? ORDER BY modified DESC",(owner,)).fetchall():
+            for row in c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? AND id NOT IN (SELECT campaign FROM atlas_archives WHERE owner=?) ORDER BY modified DESC",(owner,owner)).fetchall():
                 p=dict(json.loads(row[0]),version=row[1],modifiedAt=row[2])
                 if p.get("workflow")=="campaign":
                     p["summary"]=get_stats(c,p);out.append(p)

@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS atlas_links (code TEXT PRIMARY KEY, campaign TEXT NOT
 CREATE TABLE IF NOT EXISTS atlas_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL, day TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS atlas_registrations (campaign TEXT NOT NULL, submission TEXT NOT NULL, code TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(campaign,submission));
 CREATE TABLE IF NOT EXISTS atlas_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS atlas_archives (campaign TEXT PRIMARY KEY, owner TEXT NOT NULL, archived TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS atlas_catalog (owner TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,source));
 CREATE TABLE IF NOT EXISTS atlas_ai_usage (day TEXT NOT NULL, owner TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,owner));
 """ + workflow.SCHEMA
@@ -193,7 +194,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.6.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.6.2","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -225,6 +226,7 @@ def reset(request:Request,response:Response):
             c.execute("DELETE FROM atlas_registrations WHERE campaign=?",(cid,))
             c.execute("DELETE FROM atlas_placement_links WHERE campaign=?",(cid,))
             c.execute("DELETE FROM atlas_links WHERE campaign=?",(cid,))
+        c.execute("DELETE FROM atlas_archives WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_campaigns WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_drafts WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_workflow_drafts WHERE owner=?",(owner,))
@@ -350,8 +352,31 @@ def recommend(request:Request,response:Response,body:dict):
 def list_plans(request:Request,response:Response):
     owner,_=session(request,response)
     with db() as c:
-        rows=c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? ORDER BY modified DESC",(owner,)).fetchall()
+        rows=c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? AND id NOT IN (SELECT campaign FROM atlas_archives WHERE owner=?) ORDER BY modified DESC",(owner,owner)).fetchall()
     return [dict(p,version=row[1],modifiedAt=row[2]) for row in rows if (p:=json.loads(row[0])).get("workflow")!="campaign"]
+@app.get("/api/archives")
+def archive_list(request:Request,response:Response):
+    owner,_=session(request,response)
+    with db() as c:
+        rows=c.execute("SELECT a.campaign,a.archived,p.payload FROM atlas_archives a JOIN atlas_campaigns p ON p.id=a.campaign WHERE a.owner=? AND p.owner=? ORDER BY a.archived DESC",(owner,owner)).fetchall()
+    result=[]
+    for cid,when,raw in rows:
+        p=json.loads(raw); manual=p.get("workflow")=="campaign"
+        title=p.get("title","") if manual else p.get("params",{}).get("title") or p.get("params",{}).get("eventType","")
+        result.append({"campaignId":cid,"title":title or "Без названия","kind":"campaign" if manual else "event","archivedAt":when})
+    return result
+
+@app.post("/api/archive")
+def archive_item(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    cid=body.get("campaignId"); flag=body.get("archived")
+    require(isinstance(cid,str) and 1<=len(cid)<=200 and type(flag) is bool,"Проверьте параметры архива")
+    with db() as c:
+        campaign(c,owner,cid)
+        if flag:c.execute("INSERT INTO atlas_archives VALUES (?,?,?) ON CONFLICT(campaign) DO NOTHING",(cid,owner,utc()))
+        else:c.execute("DELETE FROM atlas_archives WHERE campaign=? AND owner=?",(cid,owner))
+    return {"ok":True,"archived":flag}
+
 @app.get("/api/plans/{ident}")
 def get_plan(ident:str,request:Request,response:Response):
     owner,_=session(request,response)
