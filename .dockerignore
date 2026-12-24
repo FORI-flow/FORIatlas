@@ -9,3 +9,4 @@
 .local
 .venv
 backend/data/*
+!backend/data/events.json
