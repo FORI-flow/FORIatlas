@@ -585,3 +585,60 @@ aside .brand,aside nav button:not(.active){background:transparent!important;bord
 /* Keep analytics compact like the original reference, without sacrificing mobile wrapping. */
 .chart-toolbar{padding:0;margin:0 0 8px;align-items:center}.chart-toolbar>.row{flex:0 1 auto;gap:6px;flex-wrap:nowrap}.chart-toolbar .segmented{margin:0;flex-shrink:0}.chart-toolbar .segmented button{min-height:28px;white-space:nowrap;flex:none}.chart-toolbar select{width:auto;margin:0;max-width:145px;min-height:32px}.reference-analytics section{padding:16px;margin-bottom:12px}.reference-analytics .chart-wrap svg{height:245px;width:100%}.reference-analytics .channel-chart-row{padding:8px 0}.reference-analytics .channel-chart-row b{font-size:13px}.reference-analytics .channel-chart-row small{font-size:11px}.reference-metrics section{min-height:101px;padding:13px}.reference-metrics strong{margin:3px 0}.reference-analytics .advice-card p{margin:10px 0}.reference-analytics .advice-card .primary{min-height:34px}.reference-analytics .audience-row{padding:5px 0}.demo-banner{padding:7px 12px}.demo-banner button{min-height:28px}.analytics-toolbar{margin:8px 0}.analytics-toolbar button{min-height:33px;padding:7px 10px}.reference-analytics .chart-empty{min-height:190px}
 @media(max-width:820px){.chart-toolbar>.row{flex-wrap:wrap}.reference-analytics .chart-wrap svg{height:auto}.reference-analytics .chart-toolbar h2{flex-basis:100%}.reference-metrics section{min-height:105px}}
+
+/* Campaign-first workspace, uses the existing dark Atlas tokens. */
+.campaign-workspace {display:grid;gap:16px;min-width:0}
+.campaign-workspace section {min-width:0}
+.campaign-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.campaign-head h2,.campaign-head p {margin:0 0 6px}
+.campaign-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:12px 0}
+.campaign-fields label {min-width:0}
+.campaign-fields input,.campaign-fields textarea,.campaign-fields select,.campaign-workspace textarea {width:100%;min-width:0}
+.campaign-span {grid-column:1/-1}
+.campaign-list-row {display:grid;grid-template-columns:minmax(180px,2fr) repeat(3,minmax(70px,.7fr)) minmax(150px,1fr);gap:10px;align-items:center;border-top:1px solid #293142;padding:14px 0}
+.campaign-list-row small,.channel-chips small,.campaign-table small {display:block}
+.campaign-list-row .row {flex-wrap:wrap;justify-content:flex-end}
+.campaign-draft {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.channel-chips {display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:12px 0}
+.channel-chips>div {border:1px solid #303746;border-radius:10px;padding:12px;overflow-wrap:anywhere}
+.placement-card {padding:16px;border:1px solid #303746;border-radius:12px;margin:14px 0;background:#111720;min-width:0}
+.placement-title {align-items:flex-start;justify-content:space-between}
+.placement-title h3 {margin:3px 0}
+.placement-buttons,.placement-add {flex-wrap:wrap;justify-content:flex-start;gap:8px;margin:12px 0}
+.link-preview {background:#0b0f17;border:1px solid #2a3241;border-radius:8px;padding:12px;margin:12px 0;overflow-wrap:anywhere}
+.link-preview code,.long-url,.history-entry code {display:block;color:#aab8ff;word-break:break-all;white-space:normal;margin:6px 0}
+.campaign-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.campaign-metrics section {margin:0;padding:16px}
+.campaign-metrics h2 {font-size:30px;margin:5px 0}
+.campaign-chart {display:grid;gap:10px}
+.campaign-bar {display:grid;grid-template-columns:110px minmax(0,1fr) 32px;align-items:center;gap:10px}
+.campaign-bar span {height:13px;display:block;background:var(--accent);border-radius:8px}
+.campaign-table {overflow-x:auto;max-width:100%}
+.campaign-table table {width:100%;border-collapse:collapse;min-width:550px}
+.campaign-table th,.campaign-table td {text-align:left;padding:10px;border-bottom:1px solid #303746;vertical-align:top}
+.campaign-table th {color:#b4bdce;font-size:12px}
+.result-group {border:1px solid #303746;padding:12px;border-radius:10px;margin:10px 0}
+.history-entry {padding:8px;border-top:1px solid #303746;overflow-wrap:anywhere}
+.export-button {display:inline-flex;padding:10px 14px;border:1px solid #303746;border-radius:8px}
+.campaign-workspace .check {display:flex;align-items:flex-start;gap:8px}
+.campaign-workspace .check input {width:auto}
+@media(max-width:700px){.campaign-fields {grid-template-columns:1fr}.campaign-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}.campaign-list-row{grid-template-columns:repeat(3,minmax(0,1fr))}.campaign-list-row>div:first-child,.campaign-list-row>div:last-child{grid-column:1/-1}.campaign-list-row .row{justify-content:flex-start}.placement-card{padding:10px}.placement-buttons button{width:100%;white-space:normal}.campaign-head button{white-space:normal}.campaign-workspace .row{flex-wrap:wrap;max-width:100%}}
+@media(max-width:700px){
+ .campaign-table{overflow:visible}
+ .campaign-table table,.campaign-table tbody,.campaign-table tr{display:block;width:100%;min-width:0}
+ .campaign-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .campaign-table tr{border-top:1px solid #303746;padding:9px 0}
+ .campaign-table td{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;border:0;padding:5px 0;overflow-wrap:anywhere;white-space:normal}
+ .campaign-table td::before{content:attr(data-label);font-size:12px;color:#aab4c7}
+ .campaign-table td small{grid-column:2}
+}
+.tracking-intro {border-color:#394b75;background:linear-gradient(120deg,#17223b,#141922)}
+.tracking-steps {display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr) 24px minmax(0,1fr);align-items:center;gap:12px;margin:12px 0}
+.tracking-steps>div {padding:12px;border:1px solid #394b75;border-radius:10px;overflow-wrap:anywhere;min-width:0;background:#111720}
+.tracking-steps small {display:block;margin-top:3px}
+.tracking-steps>svg {color:#8f9df7}
+.campaign-ai-opt {display:flex;align-items:flex-start;gap:10px;border:1px solid #394b75;border-radius:10px;background:#17223b;padding:12px;margin:12px 0}
+.campaign-ai-opt svg {color:#9ba9ff;flex-shrink:0}
+.campaign-ai-opt label {margin:4px 0}
+.link-preview .row {justify-content:flex-start;align-items:center;margin-top:9px}
+@media(max-width:700px){.tracking-steps{grid-template-columns:1fr;gap:6px}.tracking-steps>svg{transform:rotate(90deg);margin:0 auto}.tracking-steps>div{padding:10px}.link-preview .row{align-items:flex-start}.tracking-intro{padding:12px}}

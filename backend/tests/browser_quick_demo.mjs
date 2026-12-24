@@ -1,0 +1,33 @@
+import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const base=process.env.TEST_BASE||'http://127.0.0.1:18127';
+const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'}),headless:true,args:['--no-first-run','--no-sandbox']});
+const context=await browser.newContext({viewport:{width:1440,height:900},permissions:['clipboard-read','clipboard-write'],userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36'});
+const page=await context.newPage();page.setDefaultTimeout(30000);const errors=[];
+page.on('pageerror',e=>errors.push(e.message));const b=name=>page.getByRole('button',{name,exact:true}).first();
+const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
+try{
+ await page.goto(base);await b('Открыть демо').waitFor();await b('Открыть демо').click();
+ assert.equal(await page.locator('.placement-card').count(),3);
+ await b('Сохранить план и ссылки').click();await page.getByText('План сохранён. У каждого размещения своя ссылка.').waitFor();
+ const campaigns=await (await context.request.get(base+'/api/campaigns')).json();const p=campaigns[0],cid=p.campaignId;
+ assert.equal(new Set(p.placements.map(x=>x.code)).size,3);
+ assert.ok(p.placements.every(x=>x.illustrativeTarget.startsWith('https://example.org/reg?')&&x.target==='demo'));
+ await page.getByText('Как выглядел бы адрес внешней формы с UTM').first().click();await shot('01-tracking');
+ assert.equal((await (await context.request.get(base+'/api/campaigns/'+cid+'/results')).json()).clicks,0);
+ const waitPage=context.waitForEvent('page');await page.getByRole('link',{name:'Тестовый переход'}).first().click();const recipient=await waitPage;
+ await recipient.getByRole('button',{name:'Подтвердить регистрацию'}).click();await recipient.getByText('Регистрация подтверждена').waitFor();await recipient.close();
+ await page.getByRole('checkbox',{name:/Разрешаю анализ публичного текста/}).check();
+ await b('Проверить анонс').click();await page.locator('.placement-card .insight-panel').first().waitFor();
+ const review=(await page.locator('.placement-card .insight-panel .ai-heading').first().innerText()).includes('ИИ')?'ai':'rules';await shot('02-review');
+ await b('К результатам').click();await page.getByRole('heading',{name:'Результаты кампании'}).waitFor();
+ await b('Обновить статистику').click();await page.waitForFunction(()=>document.querySelector('.campaign-workspace')?.getAttribute('aria-busy')==='false');
+ const stats=await (await context.request.get(base+'/api/campaigns/'+cid+'/results')).json();assert.equal(stats.clicks,1);assert.equal(stats.signups,1);
+ await b('Разобрать кампанию').click();await page.locator('.campaign-workspace section.insight-panel em').waitFor();
+ const advice=(await page.locator('.campaign-workspace section.insight-panel em').innerText()).includes('ИИ')?'ai':'rules';await shot('03-results');
+ await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await shot('04-mobile');assert.deepEqual(errors,[]);
+ console.log(JSON.stringify({placements:p.placements.length,clicks:stats.clicks,signups:stats.signups,review,advice,errors}));
+ }catch(e){console.error((await page.locator('body').innerText()).slice(0,4500));throw e}finally{try{await context.request.post(base+'/api/reset',{data:{}})}catch{}await browser.close()}

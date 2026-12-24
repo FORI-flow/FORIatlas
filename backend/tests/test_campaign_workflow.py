@@ -1,0 +1,121 @@
+import os,sqlite3,tempfile,unittest,uuid,io,json
+from pathlib import Path
+from datetime import date,timedelta
+from unittest.mock import patch
+from urllib.parse import urlsplit, parse_qsl
+from fastapi.testclient import TestClient
+import mvp, campaign_workflow as w, ai_provider
+
+def sample():
+    start=date.fromisoformat(w.moscow_day()); end=start+timedelta(days=7)
+    channels=[dict(id=f"ch{i}",type=t,name=n,contact="",evidence="") for i,(t,n) in enumerate([("telegram","Office"),("telegram","Partner"),("email","University")])]
+    return dict(campaignId=uuid.uuid4().hex,title="Workshop",audience="Students",description="Test registration",start=str(start),end=str(end),budget=None,registrationUrl="",channels=channels,placements=[dict(id=f"post{i}",channelId=c["id"],date=str(start),reason="Manual",text="",status="draft",proof="") for i,c in enumerate(channels)])
+
+class CampaignTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        self.db=Path(self.temp.name)/"test.sqlite"
+        for p in (patch.object(mvp,"SQLITE",self.db),patch.object(mvp,"DB",None),patch.dict(os.environ,{"ATLAS_AI_PROVIDER":"rules","ATLAS_OWNER_PASSWORD":"test-only"},clear=True)):
+            p.start();self.addCleanup(p.stop)
+        self.a=TestClient(mvp.app);self.b=TestClient(mvp.app)
+        self.a.get("/api/session");self.b.get("/api/session")
+    def save(self,p,client=None):
+        out=(client or self.a).post("/api/campaigns",json=p)
+        self.assertEqual(out.status_code,200,out.text)
+        return out.json()
+    def test_three_placements_repeat_stats_draft_isolation(self):
+        p=sample();self.a.post("/api/campaigns/draft",json=p)
+        self.assertEqual(self.a.get("/api/campaigns/draft").json()["title"],p["title"])
+        self.assertIsNone(self.b.get("/api/campaigns/draft").json())
+        p=self.save(p); c=p["campaignId"]; codes=[x["code"] for x in p["placements"]]
+        self.assertEqual(len(set(codes)),3);self.assertEqual(self.b.get("/api/campaigns").json(),[])
+        self.assertEqual(p["placements"][0]["target"],"demo"); self.assertTrue(p["placements"][0]["illustrativeTarget"].startswith("https://example.org/reg?"))
+        self.assertEqual(self.b.get("/r/"+codes[0],follow_redirects=False,headers={"user-agent":"TestBot"}).headers["location"],"/register?code="+codes[0])
+        p["demoPreviewUrl"]="https://example.net/reg?a=1";p=self.save(p);self.assertEqual([x["code"] for x in p["placements"]],codes);self.assertTrue(p["placements"][0]["illustrativeTarget"].startswith("https://example.net/reg?a=1&"));self.assertEqual(p["placements"][0]["target"],"demo")
+        self.assertEqual(self.b.get(f"/api/campaigns/{c}").status_code,404)
+        self.assertEqual(self.b.get(f"/api/campaigns/{c}/results").status_code,404)
+        self.assertEqual(self.b.post("/api/materials",json={"campaignId":c,"placementId":"post0"}).status_code,404)
+        p["placements"][0]["date"]=str(date.fromisoformat(p["start"])+timedelta(days=1));p["placements"][0]["text"]="Edited!"
+        p=self.save(p);self.assertEqual([x["code"] for x in p["placements"]],codes)
+        self.assertEqual(self.a.get(f"/api/campaigns/{c}").json()["placements"][0]["text"],"Edited!")
+        p["placements"].append(dict(id="repeat",channelId="ch0",date=p["start"],text="",reason="Repeat",status="draft",proof=""))
+        p=self.save(p);codes=[x["code"] for x in p["placements"]];self.assertEqual(len(set(codes)),4)
+        nav={"user-agent":"Mozilla/5.0","sec-fetch-mode":"navigate"}
+        for n,code in zip([3,1,0,0],codes):
+            for _ in range(n):self.assertEqual(self.b.get("/r/"+code,headers=nav,follow_redirects=False).status_code,302)
+        for headers in ({"user-agent":"TelegramBot"},{"user-agent":"Mozilla/5.0","sec-purpose":"prefetch"},{"user-agent":"Mozilla/5.0","sec-fetch-mode":"cors"}):
+            self.b.get("/r/"+codes[0],headers=headers,follow_redirects=False)
+        self.b.head("/r/"+codes[0],headers=nav,follow_redirects=False)
+        for _ in range(2):self.b.post("/api/register",json={"code":codes[0],"submissionId":"test-same"})
+        stats=self.a.get(f"/api/campaigns/{c}/results").json()
+        self.assertEqual(stats["clicks"],4);self.assertEqual([r["share"] for r in stats["rows"]],[75.0,25.0,0.0,0.0]);self.assertEqual(stats["signups"],1)
+        self.assertEqual(sum(r["clicks"] for r in stats["days"]),4)
+        self.assertEqual(self.a.get(f"/api/campaigns/{c}/results?start=2099-01-01").json()["clicks"],0)
+        csv=self.a.get(f"/api/campaigns/{c}/results.csv");self.assertEqual(csv.status_code,200);self.assertIn("75.0",csv.text)
+        self.assertEqual(self.a.get("/api/plans").json(),[])
+        self.assertEqual(self.b.post("/api/campaigns",json=p).status_code,404)
+        old=p.copy();p=self.save(p);self.assertEqual(self.a.post("/api/campaigns",json=old).status_code,409)
+        self.b.post("/api/reset",json={});self.assertEqual(self.a.get(f"/api/campaigns/{c}").status_code,200)
+        self.a.post("/api/reset",json={});self.assertEqual(self.b.get("/r/"+codes[0]).status_code,404)
+    def test_real_utm_migration_versions(self):
+        real=TestClient(mvp.app);real.post("/api/login",json={"password":"test-only"})
+        p=sample();p["registrationUrl"]="https://example.org/app?a=1&a=2&name=%D0%90&utm_source=old#end"
+        preview=real.post("/api/campaigns/preview",json=p).json()
+        self.assertEqual(preview["warnings"],["utm_source"])
+        self.assertEqual(real.post("/api/campaigns",json=p).status_code,400)
+        p["confirmUtm"]=True;p=self.save(p,real);cid=p["campaignId"];first=p["placements"][0]
+        dest=self.b.get("/r/"+first["code"],follow_redirects=False).headers["location"]
+        u=urlsplit(dest);q=parse_qsl(u.query)
+        self.assertEqual([v for k,v in q if k=="a"],["1","2"]);self.assertEqual([v for k,v in q if k=="utm_source"],["telegram"]);self.assertEqual(u.fragment,"end");self.assertEqual(dict(q)["name"],"А")
+        self.assertNotEqual(dict(parse_qsl(urlsplit(p["placements"][1]["target"]).query))["utm_content"],dict(q)["utm_content"])
+        self.assertIsNone(real.get(f"/api/campaigns/{cid}/results").json()["signups"])
+        self.assertEqual(self.b.post("/api/register",json={"code":first["code"],"submissionId":"x"}).status_code,404)
+        self.assertEqual(real.post("/api/links",json={"campaignId":cid,"placementId":"post0","registrationUrl":"https://other.invalid"}).status_code,400)
+        p["placements"][0]["status"]="sent";p=self.save(p,real)
+        p["registrationUrl"]="https://example.org/new?x=3";p=self.save(p,real)
+        self.assertNotEqual(p["placements"][0]["code"],first["code"])
+        self.assertEqual(p["placements"][0]["status"],"draft")
+        self.assertTrue(p["placements"][0]["history"])
+        self.assertEqual(self.b.get("/r/"+first["code"],follow_redirects=False).headers["location"],dest)
+        self.assertEqual(real.get(f"/api/campaigns/{cid}/results").json()["rows"][0]["linkVersions"],2)
+        p["registrationUrl"]="https://example.org/signed?signature=abc";self.assertEqual(real.post("/api/campaigns",json=p).status_code,400)
+        p["registrationUrl"]="https://localhost/a";self.assertEqual(real.post("/api/campaigns",json=p).status_code,400)
+    def test_migration_previous_database(self):
+        # Drop only the new empty tables on this disposable DB, simulating prior schema.
+        with sqlite3.connect(self.db) as c:
+            c.execute("DROP TABLE atlas_placement_links");c.execute("DROP TABLE atlas_workflow_drafts")
+            c.execute("INSERT INTO atlas_links VALUES ('legacy','old','channel','demo')")
+            c.execute("INSERT INTO atlas_clicks VALUES ('click1','legacy','2026-12-24')")
+            c.execute("INSERT INTO atlas_registrations VALUES ('old','signup','legacy','2026-12-24')")
+        for _ in range(2):self.assertEqual(self.a.get("/api/health").status_code,200)
+        self.assertEqual(self.b.get("/r/legacy",follow_redirects=False).status_code,302)
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_links WHERE code='legacy'").fetchone()[0],1)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE campaign='old'").fetchone()[0],1)
+    def test_logout_keeps_owner_campaign(self):
+        real=TestClient(mvp.app); real.post("/api/login",json={"password":"test-only"})
+        p=self.save({**sample(),"registrationUrl":"https://example.org/reg"},real)
+        self.assertEqual(real.post("/api/logout",json={}).status_code,200)
+        self.assertEqual(real.get("/api/campaigns").json(),[])
+        real.post("/api/login",json={"password":"test-only"})
+        self.assertEqual(real.get("/api/campaigns/"+p["campaignId"]).status_code,200)
+
+    def test_date_history_and_ai_modes(self):
+        p=self.save(sample());cid=p["campaignId"]
+        self.assertEqual(len(w.suggested_dates(p["start"],p["start"])),1)
+        self.assertEqual(len(w.suggested_dates(p["start"],p["end"])),2)
+        args={"campaignId":cid,"placementId":"post0","public":True}
+        for effect in (ValueError("timeout"),{"action":"bogus"},{"action":"deadline"}):
+            with patch.object(ai_provider,"query",side_effect=effect if isinstance(effect,Exception) else None,return_value=None if isinstance(effect,Exception) else effect):
+                r=self.a.post("/api/materials",json=args)
+                self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()["mode"],"ai" if effect=={"action":"deadline"} else "rules")
+        with patch.object(ai_provider,"query",return_value={"action":"promote"}) as fake:
+            out=self.a.post("/api/advice",json={"campaignId":cid,"useAI":True}).json()
+            self.assertEqual(out["mode"],"ai");self.assertIn("placements",fake.call_args.args[1])
+        with patch.object(ai_provider,"query") as fake:
+            self.a.post("/api/materials",json={**args,"text":"contact me: secret@example.org"});fake.assert_not_called()
+        p["placements"][0]["status"]="sent";p=self.save(p);p["placements"][0]["text"]="New text";p=self.save(p)
+        self.assertTrue(p["placements"][0]["history"]);self.assertEqual(p["placements"][0]["history"][-1]["status"],"sent")
+        p["start"]=str(date.fromisoformat(p["start"])+timedelta(days=2));p=self.save(p);self.assertTrue(p["warnings"])
+        p["placements"].append(dict(id="past",channelId="ch0",date="2000-01-01",text="",status="draft",proof="",reason=""))
+        self.assertEqual(self.a.post("/api/campaigns",json=p).status_code,400)

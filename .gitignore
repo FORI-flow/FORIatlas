@@ -22,3 +22,5 @@ models/
 *.csv
 /backend/import-report.json
 .local/
+
+frontend/node_modules

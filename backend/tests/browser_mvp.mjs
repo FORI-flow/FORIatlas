@@ -13,7 +13,7 @@ const ready=()=>page.waitForFunction(()=>!document.querySelector('main')?.inert)
 const mobileCheck=async name=>{await page.evaluate(()=>window.scrollTo(0,0));await page.setViewportSize({width:390,height:844});await page.waitForTimeout(100);const bounds=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,header:document.querySelector('header').getBoundingClientRect().bottom,title:document.querySelector('h1').getBoundingClientRect().top}));assert.equal(bounds.overflow,false,name+': mobile overflow');assert.ok(bounds.title>=bounds.header,name+': sticky header overlap');mobileChecks.push(name);await page.setViewportSize({width:1440,height:900});};
 const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
 try{
- await page.goto(base);await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
+ await page.goto(base);await b('Обзор').waitFor();await b('Обзор').click();await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
  await ready();const directory=await (await context.request.get(base+'/api/events')).json();assert.equal(directory.length,15);assert.equal(directory.filter(e=>e.review==='true').length,4);
  assert.ok(await page.locator('.mini-calendar .calendar-dots i').count()>0);
  await b('Календарь').click();await page.getByRole('heading',{name:'Календарь',exact:true}).waitFor();await ready();
@@ -44,7 +44,7 @@ try{
  await b('К результатам').click();await page.getByRole('heading',{name:'Аналитика'}).first().waitFor();await ready();await b('Получить совет ИИ').click();await ready();await page.getByText(/Рекомендация, не гарантированный результат/).waitFor();await shot('07-results');await mobileCheck('analytics');
  const stats=await (await context.request.get(base+'/api/stats?campaignId='+plan.campaignId)).json();
  assert.equal(stats.reduce((a,x)=>a+x.clicks,0),5);assert.equal(stats.reduce((a,x)=>a+x.signups,0),1);
- await page.reload();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
+ await page.reload();await b('Обзор').waitFor();await b('Обзор').click();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
  await page.setViewportSize({width:390,height:844});await shot('08-mobile');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
  await page.setViewportSize({width:1440,height:900});

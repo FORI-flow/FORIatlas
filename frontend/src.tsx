@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
+import CampaignWorkspace from "./campaigns";
 declare const __DEMO__: boolean;
 const demo = __DEMO__,
   key = demo ? "atlas-demo-v1" : "atlas-api-v1";
@@ -397,7 +398,7 @@ function App() {
   const [list, setList] = useState<Campaign[]>([]),
     [index, idx] = useState(0),
     c = list[index];
-  const [page, set] = useState(0),
+  const [page, set] = useState(10),
     [open, toggle] = useState(false),
     [busy, wait] = useState(false),
     [error, err] = useState(""),
@@ -623,11 +624,12 @@ function App() {
   return (
     <>
       <aside inert={busy} className={open ? "show" : ""}>
-        <button className="brand" onClick={() => go(0)}>
+        <button className="brand" onClick={() => go(10)}>
           <span className='logo-mark'>A</span><span className='logo-name'>FORI <strong>Atlas</strong><small>ОСП МФТИ</small></span>
         </button>
         <div className='nav-caption'>Рабочее пространство</div>
         <nav>
+          <button className={page===10?"active":""} onClick={()=>go(10)}><Radio size={18}/>Кампании</button>
           {icons.map((Icon, i) => (
             <button
               key={i}
@@ -657,11 +659,11 @@ function App() {
             <Menu />
           </button>
           <span>Офис студенческого предпринимательства</span>
-          <div className='row'><em>{sessionMode==='demo'?'Демо · тестовая регистрация':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(0)})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>Войти</button>}</div>
+          <div className='row'><em>{sessionMode==='demo'?'Демо · тестовая регистрация':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(10);location.reload()})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>{['127.0.0.1','localhost'].includes(location.hostname)?'Внешняя форма · тест':'Войти'}</button>}{sessionMode==='real'&&<button onClick={()=>run(async()=>{await api('logout',{});location.reload()})}>Выйти из кабинета</button>}</div>
         </header>
         <div className="row title">
           <h1>
-            {page === 0
+            {page === 10 ? "Кампании" : page === 0
               ? "Рабочее пространство"
               : page === 2
                 ? "Когда лучше провести мероприятие?"
@@ -696,7 +698,7 @@ function App() {
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
-        {page === 0 ? (
+        {page === 10 ? <CampaignWorkspace demo={sessionMode==="demo"} directory={directory} onLegacy={()=>go(0)}/> : page === 0 ? (
           <div className='workspace-grid'>
             <div className='workspace-left'>
               <section className='hero-card'>

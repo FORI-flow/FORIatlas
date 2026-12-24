@@ -58,3 +58,5 @@ npm run demo
 Команды повторной проверки приведены в backend/README.md.
 
 Updated interface and review-first Telegram import (v0.4): [MVP v0.4 notes](docs/MVP-v0.4.md).
+
+Новый локальный сценарий кампаний (без публикации): [инструкция v0.6](docs/MVP-v0.6-campaigns.md).

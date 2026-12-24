@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from planner import plan
 from catalog_import import preview as preview_post, card as import_card
 from venues import candidates, label, money
+import campaign_workflow as workflow
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DIST = ROOT.parent / "frontend" / "dist"
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS atlas_registrations (campaign TEXT NOT NULL, submissi
 CREATE TABLE IF NOT EXISTS atlas_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS atlas_catalog (owner TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,source));
 CREATE TABLE IF NOT EXISTS atlas_ai_usage (day TEXT NOT NULL, owner TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day,owner));
-"""
+""" + workflow.SCHEMA
 def utc():
     return datetime.now(timezone.utc).isoformat()
 def day():
@@ -192,7 +193,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.5.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.6.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -205,6 +206,14 @@ def login(request:Request,response:Response,body:dict):
     with db() as c: c.execute("INSERT INTO atlas_sessions VALUES (?,?,?,?)",(token_hash(token),"owner","real",int(time.time())+86400))
     response.set_cookie(COOKIE,token,max_age=86400,httponly=True,secure=SECURE,samesite="strict",path="/")
     return {"ok":True}
+@app.post("/api/logout")
+def logout(request:Request,response:Response):
+    token=request.cookies.get(COOKIE,"")
+    if token:
+        with db() as c:c.execute("DELETE FROM atlas_sessions WHERE token=?",(token_hash(token),))
+    response.delete_cookie(COOKIE,path="/",secure=SECURE,httponly=True,samesite="strict")
+    return {"ok":True}
+
 @app.post("/api/reset")
 def reset(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -214,9 +223,11 @@ def reset(request:Request,response:Response):
         for cid in ids:
             c.execute("DELETE FROM atlas_clicks WHERE code IN (SELECT code FROM atlas_links WHERE campaign=?)",(cid,))
             c.execute("DELETE FROM atlas_registrations WHERE campaign=?",(cid,))
+            c.execute("DELETE FROM atlas_placement_links WHERE campaign=?",(cid,))
             c.execute("DELETE FROM atlas_links WHERE campaign=?",(cid,))
         c.execute("DELETE FROM atlas_campaigns WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_drafts WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_workflow_drafts WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_catalog WHERE owner=?",(owner,))
     return {"ok":True}
 @app.get("/api/draft")
@@ -340,7 +351,7 @@ def list_plans(request:Request,response:Response):
     owner,_=session(request,response)
     with db() as c:
         rows=c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? ORDER BY modified DESC",(owner,)).fetchall()
-    return [dict(json.loads(row[0]),version=row[1],modifiedAt=row[2]) for row in rows]
+    return [dict(p,version=row[1],modifiedAt=row[2]) for row in rows if (p:=json.loads(row[0])).get("workflow")!="campaign"]
 @app.get("/api/plans/{ident}")
 def get_plan(ident:str,request:Request,response:Response):
     owner,_=session(request,response)
@@ -352,8 +363,8 @@ def save_plan(request:Request,response:Response,body:dict):
     except (TypeError,KeyError,AttributeError): raise HTTPException(400,"Неверная кампания")
     require(len(ident)<=200)
     with db() as c:
-        row=c.execute("SELECT owner,version FROM atlas_campaigns WHERE id=?",(ident,)).fetchone()
-        if row: require(row[0]==owner,"Кампания не найдена",404)
+        row=c.execute("SELECT owner,version,payload FROM atlas_campaigns WHERE id=?",(ident,)).fetchone()
+        if row: require(row[0]==owner and json.loads(row[2]).get("workflow")!="campaign","Кампания не найдена",404)
         for channel,url in body["links"].items():
             link=c.execute("SELECT code FROM atlas_links WHERE campaign=? AND channel=?",(ident,channel)).fetchone()
             require(link and urlsplit(url).path=="/r/"+link[0],"Ссылка не принадлежит кампании")
@@ -381,6 +392,11 @@ def link(request:Request,response:Response,body:dict):
     cid=body.get("campaignId"); channel=body.get("positionId")
     with db() as c:
         p=campaign(c,owner,cid)
+        if p.get("workflow")=="campaign":
+            placement=next((x for x in p["placements"] if x["id"]==body.get("placementId")),None)
+            require(placement,"Размещение не найдено",404)
+            if "registrationUrl" in body:require(body["registrationUrl"]==("demo" if kind=="demo" else p["registrationUrl"]),"Недопустимый адрес регистрации")
+            return {"code":placement["code"],"url":workflow.short_base(request)+"/r/"+placement["code"]}
         require(channel in p["selectedChannelIds"],"Сначала выберите канал")
         target=body.get("registrationUrl","demo")
         if kind=="demo": target="demo"
@@ -392,15 +408,14 @@ def link(request:Request,response:Response,body:dict):
         actual=c.execute("SELECT code,target FROM atlas_links WHERE campaign=? AND channel=?",(cid,channel)).fetchone()
         require(actual[1]==target,"Ссылка уже привязана к другому адресу",409)
     return {"code":actual[0],"url":"/r/"+actual[0]}
-@app.get("/r/{code}")
+@app.api_route("/r/{code}",methods=["GET","HEAD"])
 def redirect(code:str,request:Request):
     with db() as c:
         row=c.execute("SELECT target FROM atlas_links WHERE code=?",(code,)).fetchone()
         require(row,"Ссылка не найдена",404)
-        agent=request.headers.get("user-agent","").lower()
-        purpose=(request.headers.get("purpose","")+request.headers.get("sec-purpose","")).lower()
-        if agent and not any(x in agent for x in ("bot","preview","crawler","curl","wget","python","headless")) and not purpose and request.headers.get("sec-fetch-mode","navigate")=="navigate":
-            c.execute("INSERT INTO atlas_clicks VALUES (?,?,?)",(secrets.token_hex(16),code,day()))
+        if workflow.counted(request):
+            manual=c.execute("SELECT 1 FROM atlas_placement_links WHERE code=?",(code,)).fetchone()
+            c.execute("INSERT INTO atlas_clicks VALUES (?,?,?)",(secrets.token_hex(16),code,workflow.moscow_day() if manual else day()))
     return RedirectResponse("/register?code="+code if row[0]=="demo" else row[0],302,headers={"Cache-Control":"no-store"})
 @app.get('/register/{code}')
 def registration_info(code:str):
@@ -414,13 +429,15 @@ def register(body:dict):
     with db() as c:
         row=c.execute("SELECT campaign,target FROM atlas_links WHERE code=?",(code,)).fetchone()
         require(row and row[1]=="demo","Тестовая ссылка не найдена",404)
-        c.execute("INSERT INTO atlas_registrations VALUES (?,?,?,?) ON CONFLICT(campaign,submission) DO NOTHING",(row[0],submission,code,day()))
+        manual=c.execute("SELECT 1 FROM atlas_placement_links WHERE code=?",(code,)).fetchone()
+        c.execute("INSERT INTO atlas_registrations VALUES (?,?,?,?) ON CONFLICT(campaign,submission) DO NOTHING",(row[0],submission,code,workflow.moscow_day() if manual else day()))
     return {"ok":True}
 @app.get("/api/stats")
 def stats(request:Request,response:Response,campaignId:str):
     owner,_=session(request,response)
     with db() as c:
         p=campaign(c,owner,campaignId)
+        if p.get("workflow")=="campaign":return workflow.get_stats(c,p)
         result=[]
         for code,channel,target in c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=? ORDER BY channel",(campaignId,)).fetchall():
             rows=c.execute("SELECT day,COUNT(*) FROM atlas_clicks WHERE code=? GROUP BY day ORDER BY day",(code,)).fetchall()
@@ -433,9 +450,13 @@ def campaign_advice(request:Request,response:Response,body:dict):
     owner,_=session(request,response)
     with db() as c:
         p=campaign(c,owner,body.get("campaignId"))
+        if p.get("workflow")=="campaign":
+            manual_stats=workflow.get_stats(c,p,body.get("start"),body.get("end"))
+        else:manual_stats=None
         rows=c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=?", (p["campaignId"],)).fetchall()
         clicks=sum(c.execute("SELECT COUNT(*) FROM atlas_clicks WHERE code=?", (r[0],)).fetchone()[0] for r in rows)
         signups=sum(c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE code=?", (r[0],)).fetchone()[0] for r in rows) if rows and all(r[2]=="demo" for r in rows) else None
+    if manual_stats is not None:return workflow.campaign_summary_advice(p,manual_stats,body,owner,reserve_ai)
     ids=p.get("selectedChannelIds",[])
     materials=p.get("materials",{})
     goal=int(p["params"].get("goal") or 0)
@@ -469,6 +490,7 @@ def campaign_advice(request:Request,response:Response,body:dict):
 def materials(request:Request,response:Response,body:dict):
     owner,kind=session(request,response)
     with db() as c: p=campaign(c,owner,body.get("campaignId"))
+    if p.get("workflow")=="campaign":return workflow.material_review(p,body,owner,reserve_ai)
     channel=next((x for x in p["recommendations"]["channels"] if x["id"]==body.get("channelId") and x["id"] in p["selectedChannelIds"]),None)
     require(channel,"Канал не выбран")
     tone=body.get("tone","neutral"); require(tone in ("neutral","friendly","formal"))
@@ -487,6 +509,7 @@ def materials(request:Request,response:Response,body:dict):
             letter,post=out["letter"],out["post"];mode="ai"
         except Exception:pass
     return {"letter":letter+suffix,"post":post+suffix,"mode":mode,"reason":"Шаблон: ИИ не использован" if mode=="rules" else "Черновик модели; проверьте содержание перед отправкой"}
+workflow.register_routes(app,db,session,campaign,utc,reserve_ai)
 if (DIST/"assets").is_dir():
     app.mount("/assets",StaticFiles(directory=DIST/"assets"),name="assets")
 @app.get("/{path:path}")
