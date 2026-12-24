@@ -1,0 +1,30 @@
+[
+  {
+    "id": "synthetic-example",
+    "title": "ТЕСТ · пример мероприятия",
+    "city": "Онлайн",
+    "start": "2031-06-05",
+    "end": "2031-06-06",
+    "deadline": null,
+    "review": "False",
+    "audience": "стартапы",
+    "description": "Искусственная карточка для тестов.",
+    "source": "https://example.org/",
+    "channels": [
+      {
+        "name": "TEST first",
+        "type": "official_social",
+        "url": "https://example.org/first",
+        "evidence": "Синтетический пример",
+        "placement_permission": "not_verified"
+      },
+      {
+        "name": "TEST second",
+        "type": "official_social",
+        "url": "https://example.org/second",
+        "evidence": "Синтетический пример",
+        "placement_permission": "not_verified"
+      }
+    ]
+  }
+]

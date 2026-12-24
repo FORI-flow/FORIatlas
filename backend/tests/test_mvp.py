@@ -1,0 +1,60 @@
+import os, tempfile, unittest, uuid
+from pathlib import Path
+from unittest.mock import patch
+from fastapi.testclient import TestClient
+import mvp
+
+class MVPTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.over=patch.object(mvp,"SQLITE",Path(self.temp.name)/"atlas.sqlite")
+        self.over.start();self.addCleanup(self.over.stop)
+        self.a=TestClient(mvp.app);self.b=TestClient(mvp.app)
+        self.a.get("/api/session");self.b.get("/api/session")
+    def test_scenario(self):
+        params={"eventType":"Семинар","title":"Пицца-питч МФТИ","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-21","2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        r=self.a.post("/api/plan",json=params);self.assertEqual(r.status_code,200,r.text);rec=r.json()
+        self.assertEqual(rec["recommendedDates"][0]["date"],"2027-01-25")
+        self.assertEqual({d["date"]:d["promotionDays"] for d in rec["recommendedDates"]},{"2027-01-21":3,"2027-01-25":7,"2027-01-28":10})
+        self.assertEqual(len(rec["channels"]),3)
+        cid=str(uuid.uuid4()); ids=[x["id"] for x in rec["channels"][:2]]
+        body=dict(campaignId=cid,params=params,recommendations=rec,selectedDate="2027-01-25",selectedChannelIds=ids,actions=rec["actions"],links={})
+        response=self.a.post("/api/plans",json=body);self.assertEqual(response.status_code,200,response.text)
+        body["version"]=response.json()["version"]
+        self.assertEqual(self.b.get(f"/api/plans/{cid}").status_code,404)
+        self.assertEqual(self.b.get(f"/api/stats?campaignId={cid}").status_code,404)
+        links=[]
+        for i in ids:
+            req=dict(campaignId=cid,positionId=i,registrationUrl="demo")
+            out=self.a.post("/api/links",json=req);self.assertEqual(out.status_code,200,out.text)
+            self.assertEqual(out.json(),self.a.post("/api/links",json=req).json())
+            links.append(out.json());body["links"][i]=out.json()["url"]
+        self.assertNotEqual(links[0]["code"],links[1]["code"])
+        self.assertEqual(self.a.post("/api/plans",json=body).status_code,200)
+        self.assertEqual(self.a.post("/api/plans",json=body).status_code,409)
+        for link,n in zip(links,[3,2]):
+            for _ in range(n):
+                result=self.b.get(link["url"],headers={"user-agent":"Mozilla/5.0","sec-fetch-mode":"navigate"},follow_redirects=False)
+                self.assertEqual(result.status_code,302)
+        for _ in range(2):
+            self.assertEqual(self.b.post("/api/register",json={"code":links[0]["code"],"submissionId":"same-person"}).status_code,200)
+        self.assertEqual(self.b.post("/api/register",json={"code":links[1]["code"],"submissionId":"same-person"}).status_code,200)
+        stats=self.a.get(f"/api/stats?campaignId={cid}").json()
+        self.assertEqual(sum(r["clicks"] for r in stats),5)
+        self.assertEqual(sum(r["signups"] for r in stats),1)
+        materials=self.a.post("/api/materials",json=dict(campaignId=cid,channelId=ids[0],tone="formal")).json()
+        self.assertEqual(materials["mode"],"rules");self.assertIn("Пицца-питч МФТИ",materials["letter"])
+        self.assertEqual(self.a.get(f"/api/plans/{cid}").json()["selectedDate"],"2027-01-25")
+        self.a.post("/api/draft",json={"fields":{"title":"draft"},"slots":[]})
+        self.assertEqual(self.a.get("/api/draft").json()["fields"]["title"],"draft")
+        self.assertIsNone(self.b.get("/api/draft").json())
+        self.b.post("/api/reset",json={})
+        self.assertEqual(self.a.get(f"/api/plans/{cid}").status_code,200)
+        self.a.post("/api/reset",json={})
+        self.assertEqual(self.a.get(f"/api/plans/{cid}").status_code,404)
+    def test_invalid_and_health(self):
+        self.assertTrue(self.a.get("/api/health").json()["ok"])
+        self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)
+        self.assertEqual(self.a.post("/api/plans",json={}).status_code,400)
+        self.assertEqual(self.a.post("/api/register",json={"code":"bad","submissionId":"x"}).status_code,404)

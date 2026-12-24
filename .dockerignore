@@ -1,0 +1,11 @@
+.git
+**/node_modules
+**/dist
+**/__pycache__
+**/*.sqlite*
+**/*.db
+**/*.csv
+**/.env
+.local
+.venv
+backend/data/*

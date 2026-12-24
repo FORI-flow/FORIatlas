@@ -1,0 +1,341 @@
+"""Production entry point for the isolated FORIatlas MVP (FastAPI)."""
+import hashlib
+import hmac
+import json
+import os
+import pathlib
+import secrets
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Optional
+from urllib.parse import urlsplit
+from fastapi import FastAPI, Request, HTTPException, Response
+from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from planner import plan
+from venues import candidates, label, money
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DIST = ROOT.parent / "frontend" / "dist"
+DB = os.getenv("DATABASE_URL")
+SQLITE = pathlib.Path(os.getenv("ATLAS_DB", str(ROOT / "data" / "mvp.sqlite3")))
+DEMO = os.getenv("DEMO_MODE", "true").lower() == "true"
+SECRET = os.getenv("SESSION_SECRET") or secrets.token_hex(32)
+COOKIE = "atlas_session"
+SECURE = os.getenv("BASE_URL", "").startswith("https://")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS atlas_sessions (token TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, expires BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS atlas_campaigns (id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL, version INTEGER NOT NULL, modified TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS atlas_links (code TEXT PRIMARY KEY, campaign TEXT NOT NULL, channel TEXT NOT NULL, target TEXT NOT NULL, UNIQUE(campaign,channel));
+CREATE TABLE IF NOT EXISTS atlas_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL, day TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS atlas_registrations (campaign TEXT NOT NULL, submission TEXT NOT NULL, code TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(campaign,submission));
+CREATE TABLE IF NOT EXISTS atlas_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
+"""
+def utc():
+    return datetime.now(timezone.utc).isoformat()
+def day():
+    return utc()[:10]
+class Connection:
+    def __init__(self, raw):
+        self.raw = raw
+    def execute(self, query, args=()):
+        return self.raw.execute(query.replace("?", "%s") if DB else query, args)
+@contextmanager
+def db():
+    if DB:
+        import psycopg
+        raw = psycopg.connect(DB, sslmode="require", connect_timeout=8)
+    else:
+        SQLITE.parent.mkdir(parents=True, exist_ok=True)
+        raw = sqlite3.connect(SQLITE, timeout=8)
+        raw.execute("PRAGMA journal_mode=WAL")
+    try:
+        conn = Connection(raw)
+        for sql in SCHEMA.split(";"):
+            if sql.strip():
+                conn.execute(sql)
+        yield conn
+        raw.commit()
+    except Exception:
+        raw.rollback()
+        raise
+    finally:
+        raw.close()
+app = FastAPI(title="FORIatlas", docs_url=None, redoc_url=None, openapi_url=None)
+from threading import Lock
+from collections import defaultdict, deque
+limit_lock = Lock()
+rate = defaultdict(deque)
+@app.middleware("http")
+async def protection(request: Request, call_next):
+    if request.url.path.startswith(("/api/", "/r/")):
+        if request.method in ("POST", "PATCH", "DELETE"):
+            origin = request.headers.get("origin")
+            base = os.getenv("BASE_URL", str(request.base_url).rstrip("/"))
+            if origin and origin.rstrip("/") != base.rstrip("/"):
+                return JSONResponse({"error":"Cross-origin request rejected"},403)
+            try:
+                if int(request.headers.get("content-length", "0")) > 1000000:
+                    return JSONResponse({"error":"Request too large"},413)
+            except ValueError:
+                return JSONResponse({"error":"Invalid request"},400)
+        key = request.client.host if request.client else "unknown"
+        login_path=request.url.path=="/api/login"
+        if login_path:key+="/login"
+        now=time.monotonic()
+        with limit_lock:
+            q=rate[key]
+            while q and q[0] < now-60: q.popleft()
+            if len(q)>=(5 if login_path else 240):
+                return JSONResponse({"error":"Too many requests"},429)
+            q.append(now)
+            if len(rate)>1024:
+                for k,v in list(rate.items()):
+                    if not v or v[-1]<now-60: rate.pop(k,None)
+    res=await call_next(request)
+    res.headers["X-Content-Type-Options"]="nosniff"
+    res.headers["Referrer-Policy"]="no-referrer"
+    res.headers["X-Frame-Options"]="DENY"
+    if request.url.path.startswith("/api/"): res.headers["Cache-Control"]="no-store"
+    return res
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    return JSONResponse({"error":exc.detail},status_code=exc.status_code)
+@app.exception_handler(ValueError)
+async def validation_error(request, exc):
+    return JSONResponse({"error":"Проверьте параметры запроса"},status_code=400)
+def require(cond, message="Проверьте данные", code=400):
+    if not cond: raise HTTPException(code,message)
+def token_hash(token):
+    return hmac.new(SECRET.encode(),token.encode(),hashlib.sha256).hexdigest()
+def session(request, response, create=True):
+    token=request.cookies.get(COOKIE,"")
+    with db() as c:
+        row=c.execute("SELECT owner,kind FROM atlas_sessions WHERE token=? AND expires>?",(token_hash(token),int(time.time()))).fetchone() if token else None
+        if row: return row
+        require(DEMO and create, "Войдите в кабинет",401)
+        token=secrets.token_urlsafe(32)
+        owner="demo_"+secrets.token_hex(16)
+        c.execute("INSERT INTO atlas_sessions VALUES (?,?,?,?)",(token_hash(token),owner,"demo",int(time.time())+86400*7))
+    response.set_cookie(COOKIE,token,max_age=86400*7,httponly=True,secure=SECURE,samesite="strict",path="/")
+    return owner,"demo"
+def campaign(c, owner, ident):
+    row=c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? AND id=?",(owner,ident)).fetchone()
+    require(row,"Кампания не найдена",404)
+    result=json.loads(row[0]); result.update(version=row[1],modifiedAt=row[2])
+    return result
+def validate_plan(body):
+    require(isinstance(body,dict))
+    params=body.get("params")
+    require(isinstance(params,dict))
+    allowed=candidates(params)
+    require(isinstance(params.get('goal'),str) and params['goal'].isdigit() and 0<int(params['goal'])<=100000,'Укажите положительную цель')
+    rec=body.get("recommendations",{})
+    require(isinstance(rec,dict) and rec.get("mode") in ("ai","rules"))
+    dates=rec.get("recommendedDates",[])
+    require(isinstance(dates,list) and all(isinstance(d,dict) and allowed.get(d.get("date"))==(d.get("venueId"),d.get("time")) for d in dates))
+    require(body.get("selectedDate") in {d["date"] for d in dates})
+    channels=rec.get("channels",[])
+    require(isinstance(channels,list) and len(channels)<=100)
+    ids={label(ch["id"]) for ch in channels}
+    chosen=body.get("selectedChannelIds",[])
+    require(isinstance(chosen,list) and len(chosen)==len(set(chosen))<=2 and set(chosen)<=ids,"Выберите не более двух каналов")
+    require(isinstance(body.get("actions"),list) and len(body["actions"])<=100)
+    from importer import iso
+    for a in body["actions"]:
+        date=iso(a["date"]); label(a["title"])
+        if rec.get('promotionStart'):require(date>=iso(rec['promotionStart']),'Задача раньше начала продвижения')
+    require(isinstance(body.get("links"),dict))
+    require(isinstance(body.get("materials",{}),dict))
+    require(money(body.get("expenses",0)))
+    return body
+def catalog(kind):
+    path=ROOT/"tests"/"demo-events.json" if kind=="demo" else pathlib.Path(os.getenv("ATLAS_EVENTS", str(ROOT/"data"/"events.json")))
+    return json.loads(path.read_text()) if path.exists() else []
+@app.get("/api/health")
+def health():
+    with db() as c: c.execute("SELECT 1")
+    return {"ok":True,"version":"0.3","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+@app.get("/api/session")
+def get_session(request:Request,response:Response):
+    owner,kind=session(request,response)
+    return {"kind":kind,"demo":kind=="demo","realCabinet":bool(os.getenv("ATLAS_OWNER_PASSWORD"))}
+@app.post("/api/login")
+def login(request:Request,response:Response,body:dict):
+    passwd=os.getenv("ATLAS_OWNER_PASSWORD")
+    require(passwd and isinstance(body.get("password"),str) and hmac.compare_digest(passwd,body["password"]),"Вход недоступен или пароль неверен",401)
+    token=secrets.token_urlsafe(32)
+    with db() as c: c.execute("INSERT INTO atlas_sessions VALUES (?,?,?,?)",(token_hash(token),"owner","real",int(time.time())+86400))
+    response.set_cookie(COOKIE,token,max_age=86400,httponly=True,secure=SECURE,samesite="strict",path="/")
+    return {"ok":True}
+@app.post("/api/reset")
+def reset(request:Request,response:Response):
+    owner,kind=session(request,response)
+    require(kind=="demo","Сброс доступен только в демо",403)
+    with db() as c:
+        ids=[r[0] for r in c.execute("SELECT id FROM atlas_campaigns WHERE owner=?",(owner,)).fetchall()]
+        for cid in ids:
+            c.execute("DELETE FROM atlas_clicks WHERE code IN (SELECT code FROM atlas_links WHERE campaign=?)",(cid,))
+            c.execute("DELETE FROM atlas_registrations WHERE campaign=?",(cid,))
+            c.execute("DELETE FROM atlas_links WHERE campaign=?",(cid,))
+        c.execute("DELETE FROM atlas_campaigns WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_drafts WHERE owner=?",(owner,))
+    return {"ok":True}
+@app.get("/api/draft")
+def get_draft(request:Request,response:Response):
+    owner,_=session(request,response)
+    with db() as c: r=c.execute("SELECT payload FROM atlas_drafts WHERE owner=?",(owner,)).fetchone()
+    return json.loads(r[0]) if r else None
+@app.post("/api/draft")
+def save_draft(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    serialized=json.dumps(body,ensure_ascii=False,allow_nan=False)
+    require(len(serialized)<30000)
+    with db() as c: c.execute("INSERT INTO atlas_drafts VALUES (?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload",(owner,serialized))
+    return {"ok":True}
+@app.post("/api/plan")
+def recommend(request:Request,response:Response,body:dict):
+    owner,kind=session(request,response)
+    if kind=="demo": body["promotionStart"]="2027-01-18"
+    else:
+        from zoneinfo import ZoneInfo
+        body["promotionStart"]=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
+    try:
+        result=plan(body,catalog(kind))
+        result["demo"]=kind=="demo"
+        if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama") and len(result["channels"])>=2:
+            try:
+                from ai_provider import rankChannels
+                entries=result["channels"]
+                ctx={"eventType":body["eventType"],"audience":body["audience"],"channels":[{"type":x.get("type"),"audience":x.get("audience"),"evidence":x.get("evidence")} for x in entries]}
+                answer=rankChannels(ctx,owner)
+                result["channels"]=[entries[i] for i in answer["order"]]
+                result["mode"]="ai"
+            except Exception:
+                result["warnings"].append("ИИ недоступен или ответ не прошёл проверку. Использованы правила.")
+        if result["mode"]=="rules":result["modeReason"]="Использованы правила; принятый ответ модели отсутствует."
+        return result
+    except (ValueError,TypeError,KeyError,AttributeError): raise HTTPException(400,"Проверьте поля и доступные даты")
+@app.get("/api/plans")
+def list_plans(request:Request,response:Response):
+    owner,_=session(request,response)
+    with db() as c:
+        rows=c.execute("SELECT payload,version,modified FROM atlas_campaigns WHERE owner=? ORDER BY modified DESC",(owner,)).fetchall()
+    return [dict(json.loads(row[0]),version=row[1],modifiedAt=row[2]) for row in rows]
+@app.get("/api/plans/{ident}")
+def get_plan(ident:str,request:Request,response:Response):
+    owner,_=session(request,response)
+    with db() as c: return campaign(c,owner,ident)
+@app.post("/api/plans")
+def save_plan(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    try: validate_plan(body); ident=label(body["campaignId"])
+    except (TypeError,KeyError,AttributeError): raise HTTPException(400,"Неверная кампания")
+    require(len(ident)<=200)
+    with db() as c:
+        row=c.execute("SELECT owner,version FROM atlas_campaigns WHERE id=?",(ident,)).fetchone()
+        if row: require(row[0]==owner,"Кампания не найдена",404)
+        for channel,url in body["links"].items():
+            link=c.execute("SELECT code FROM atlas_links WHERE campaign=? AND channel=?",(ident,channel)).fetchone()
+            require(link and urlsplit(url).path=="/r/"+link[0],"Ссылка не принадлежит кампании")
+            body["links"][channel]="/r/"+link[0]
+        if row:
+            expected=body.get("version")
+            require(expected==row[1],"Кампания изменена в другой вкладке. Обновите страницу.",409)
+            version=row[1]+1
+            r=c.execute("UPDATE atlas_campaigns SET payload=?,version=?,modified=? WHERE owner=? AND id=? AND version=?",(json.dumps(body,ensure_ascii=False),version,utc(),owner,ident,expected))
+            require(r.rowcount==1,"Конфликт версии",409)
+        else:
+            version=1
+            c.execute("INSERT INTO atlas_campaigns VALUES (?,?,?,?,?)",(ident,owner,json.dumps(body,ensure_ascii=False),version,utc()))
+    return {"ok":True,"version":version}
+@app.patch("/api/plans/{ident}")
+def patch_plan(ident:str,request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    with db() as c: old=campaign(c,owner,ident)
+    require(body.get("version")==old["version"],"Конфликт версии",409)
+    require(set(body)<={"version","selectedDate","selectedChannelIds","actions","links","materials","expenses","stage","recommendations","params"})
+    return save_plan(request,response,{**old,**body,"campaignId":ident})
+@app.post("/api/links")
+def link(request:Request,response:Response,body:dict):
+    owner,kind=session(request,response)
+    cid=body.get("campaignId"); channel=body.get("positionId")
+    with db() as c:
+        p=campaign(c,owner,cid)
+        require(channel in p["selectedChannelIds"],"Сначала выберите канал")
+        target=body.get("registrationUrl","demo")
+        if kind=="demo": target="demo"
+        else:
+            allowed=p["params"].get("registrationUrl")
+            require(target=="demo" or (allowed and target==allowed and target.startswith("https://") and urlsplit(target).hostname),"Недопустимый адрес регистрации")
+        code=secrets.token_urlsafe(18)
+        c.execute("INSERT INTO atlas_links VALUES (?,?,?,?) ON CONFLICT(campaign,channel) DO NOTHING",(code,cid,channel,target))
+        actual=c.execute("SELECT code,target FROM atlas_links WHERE campaign=? AND channel=?",(cid,channel)).fetchone()
+        require(actual[1]==target,"Ссылка уже привязана к другому адресу",409)
+    return {"code":actual[0],"url":"/r/"+actual[0]}
+@app.get("/r/{code}")
+def redirect(code:str,request:Request):
+    with db() as c:
+        row=c.execute("SELECT target FROM atlas_links WHERE code=?",(code,)).fetchone()
+        require(row,"Ссылка не найдена",404)
+        agent=request.headers.get("user-agent","").lower()
+        purpose=(request.headers.get("purpose","")+request.headers.get("sec-purpose","")).lower()
+        if agent and not any(x in agent for x in ("bot","preview","crawler","curl","wget","python","headless")) and not purpose and request.headers.get("sec-fetch-mode","navigate")=="navigate":
+            c.execute("INSERT INTO atlas_clicks VALUES (?,?,?)",(secrets.token_hex(16),code,day()))
+    return RedirectResponse("/register?code="+code if row[0]=="demo" else row[0],302,headers={"Cache-Control":"no-store"})
+@app.get('/register/{code}')
+def registration_info(code:str):
+    with db() as c:row=c.execute('SELECT target FROM atlas_links WHERE code=?',(code,)).fetchone()
+    require(row,'Ссылка не найдена',404)
+    return {'code':code,'testOnly':row[0]=='demo'}
+@app.post("/api/register")
+def register(body:dict):
+    code=body.get("code"); submission=label(body.get("submissionId"))
+    require(len(submission)<=200)
+    with db() as c:
+        row=c.execute("SELECT campaign,target FROM atlas_links WHERE code=?",(code,)).fetchone()
+        require(row and row[1]=="demo","Тестовая ссылка не найдена",404)
+        c.execute("INSERT INTO atlas_registrations VALUES (?,?,?,?) ON CONFLICT(campaign,submission) DO NOTHING",(row[0],submission,code,day()))
+    return {"ok":True}
+@app.get("/api/stats")
+def stats(request:Request,response:Response,campaignId:str):
+    owner,_=session(request,response)
+    with db() as c:
+        p=campaign(c,owner,campaignId)
+        result=[]
+        for code,channel,target in c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=? ORDER BY channel",(campaignId,)).fetchall():
+            rows=c.execute("SELECT day,COUNT(*) FROM atlas_clicks WHERE code=? GROUP BY day ORDER BY day",(code,)).fetchall()
+            signups=c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE code=?",(code,)).fetchone()[0] if target=="demo" else None
+            result.append({"positionId":channel,"clicks":sum(x[1] for x in rows),"signups":signups,"days":[{"date":d,"clicks":n} for d,n in rows]})
+    return result
+@app.post("/api/materials")
+def materials(request:Request,response:Response,body:dict):
+    owner,kind=session(request,response)
+    with db() as c: p=campaign(c,owner,body.get("campaignId"))
+    channel=next((x for x in p["recommendations"]["channels"] if x["id"]==body.get("channelId") and x["id"] in p["selectedChannelIds"]),None)
+    require(channel,"Канал не выбран")
+    tone=body.get("tone","neutral"); require(tone in ("neutral","friendly","formal"))
+    params=p["params"]; title=params.get("title") or params["eventType"]; eventdate=p["selectedDate"]; venue=params["venues"][0]["name"]
+    salutation={"neutral":"Здравствуйте!","friendly":"Привет!","formal":"Добрый день!"}[tone]
+    suffix=f"\n{title}\nДата: {eventdate}\nМесто: {venue}"
+    short=p["links"].get(channel["id"],"")
+    if short:suffix+="\nРегистрация: "+os.getenv("BASE_URL",str(request.base_url).rstrip("/"))+short
+    letter=f"{salutation} Организуем встречу для аудитории «{params['audience']}». Хотим согласовать размещение анонса в вашем канале. Подскажите условия и сроки?"
+    post=f"Приглашаем на встречу «{title}»! Для аудитории: {params['audience']}. Подробности и регистрация ниже."
+    mode="rules"
+    if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
+        try:
+            from ai_provider import draftMaterials
+            out=draftMaterials({"eventType":params["eventType"],"audience":params["audience"],"channelType":channel.get("type"),"tone":tone},owner)
+            letter,post=out["letter"],out["post"];mode="ai"
+        except Exception:pass
+    return {"letter":letter+suffix,"post":post+suffix,"mode":mode,"reason":"Шаблон: ИИ не использован" if mode=="rules" else "Черновик модели; проверьте содержание перед отправкой"}
+if (DIST/"assets").is_dir():
+    app.mount("/assets",StaticFiles(directory=DIST/"assets"),name="assets")
+@app.get("/{path:path}")
+def frontend(path:str):
+    require(not path.startswith(("api/","r/","assets/")),"Не найдено",404)
+    require((DIST/"index.html").is_file(),"Сначала соберите frontend",503)
+    return FileResponse(DIST/"index.html")

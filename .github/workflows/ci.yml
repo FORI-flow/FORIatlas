@@ -1,0 +1,24 @@
+name: Build and verify
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+        env:
+          ATLAS_API: /
+      - run: pip install -r backend/requirements.txt httpx
+      - run: PYTHONPATH=backend/app python -m unittest discover -s backend/tests -v

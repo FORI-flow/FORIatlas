@@ -1,0 +1,21 @@
+{
+  "name": "FORIatlas local integration",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:5.2.7-24-bookworm",
+  "forwardPorts": [
+    8000
+  ],
+  "portsAttributes": {
+    "11434": {
+      "onAutoForward": "ignore"
+    },
+    "8000": {
+      "label": "FORIatlas private",
+      "onAutoForward": "notify"
+    }
+  },
+  "otherPortsAttributes": {
+    "onAutoForward": "ignore"
+  },
+  "postCreateCommand": "python3 --version && cd frontend && npm ci --ignore-scripts --no-audit --no-fund",
+  "postStartCommand": "nohup ./backend/scripts/start.sh >/tmp/atlas-app.log 2>&1 </dev/null &"
+}
