@@ -16,6 +16,13 @@ class ProviderTest(unittest.TestCase):
             return io.BytesIO(json.dumps({"success":True,"result":{"response":{"order":[1,0]}}}).encode())
         with patch.object(ai,"urlopen",side_effect=respond):
             self.assertEqual(ai.rankChannels({"channels":[{},{}]})["order"],[1,0])
+    def test_new_chat_completion_schema(self):
+        def respond(req,timeout):
+            body=json.loads(req.data)
+            self.assertEqual(body["response_format"]["json_schema"]["name"],"rankChannels")
+            return io.BytesIO(json.dumps({"success":True,"result":{"choices":[{"message":{"content":"{\"order\":[0,1]}"}}]}}).encode())
+        with patch.dict(os.environ,{"ATLAS_MODEL":"@cf/google/gemma-4-26b-a4b-it"}),patch.object(ai,"urlopen",side_effect=respond):
+            self.assertEqual(ai.rankChannels({"channels":[{},{}]})["order"],[0,1])
     def test_safe_error(self):
         err=HTTPError("https://example.test",403,"test",{},io.BytesIO(b'{"errors":[{"code":123,"message":"secret-test"}]}'))
         with patch.object(ai,"urlopen",side_effect=err),self.assertLogs("uvicorn.error",level="WARNING") as logs:

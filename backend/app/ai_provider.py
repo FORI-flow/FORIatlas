@@ -47,7 +47,10 @@ def query(operation,context,session="anonymous"):
             schema={"type":"object","properties":{"order":{"type":"array","items":{"type":"integer","minimum":0,"maximum":size-1},"minItems":size,"maxItems":size}},"required":["order"],"additionalProperties":False}
         else:
             schema={"type":"object","properties":{"letter":{"type":"string"},"post":{"type":"string"}},"required":["letter","post"],"additionalProperties":False}
-        payload={"messages":messages,"temperature":0.1,"max_tokens":450,"response_format":{"type":"json_schema","json_schema":schema}}
+        if model.startswith("@cf/google/gemma-4") or model.startswith("@cf/qwen/qwen3.8"):
+            payload={"messages":messages,"temperature":0.1,"max_completion_tokens":450,"response_format":{"type":"json_schema","json_schema":{"name":operation,"schema":schema,"strict":True}}}
+        else:
+            payload={"messages":messages,"temperature":0.1,"max_tokens":450,"response_format":{"type":"json_schema","json_schema":schema}}
     else:
         url="http://127.0.0.1:11434/api/chat"
         headers={"Content-Type":"application/json"}
@@ -70,7 +73,12 @@ def query(operation,context,session="anonymous"):
         raise ValueError("provider connection error") from None
     if provider=="cloudflare":
         if not res.get("success"):raise ValueError("provider error")
-        answer=res["result"]["response"]
+        result=res.get("result",{})
+        if "response" in result:answer=result["response"]
+        elif result.get("choices"):answer=result["choices"][0]["message"]["content"]
+        else:
+            logger.warning("AI %s unsupported provider response envelope",operation)
+            raise ValueError("unsupported provider response envelope")
     else:answer=res["message"]["content"]
     if isinstance(answer,str):
         answer=answer.strip()
