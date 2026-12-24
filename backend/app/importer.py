@@ -90,107 +90,111 @@ def date_notes(description):
 
 
 def load_csv(path):
-    accepted, report, seen = [], [], set()
     with open(path, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f, delimiter=";", strict=True)
-        fields = reader.fieldnames or []
-        if len(set(fields)) != len(fields) or "" in fields:
-            raise ValueError("duplicate or empty header")
-        identities = set()
-        missing = [k for k in REQUIRED if k not in (reader.fieldnames or [])]
-        if missing:
-            raise ValueError("Missing columns: " + ", ".join(missing))
-        for row in reader:
-            errors = []
-            if None in row:
-                errors.append("extra columns")
-            card = {k: (v or "").strip() for k, v in row.items() if k is not None}
-            for field in ("start", "end", "deadline", "checked"):
-                value = card.get(field, "")
-                if re.fullmatch(r"[0-9]{2}[.][0-9]{2}[.][0-9]{4}", value):
-                    try:
-                        card[field] = (
-                            datetime.strptime(value, "%d.%m.%Y").date().isoformat()
-                        )
-                    except ValueError:
-                        pass  # Report the invalid date below.
-            if card.get("checked"):
+        return parse_csv(f)
+
+def parse_csv(f, delimiter=";", max_rows=None):
+    accepted, report, seen = [], [], set()
+    reader = csv.DictReader(f, delimiter=delimiter, strict=True)
+    fields = reader.fieldnames or []
+    if len(set(fields)) != len(fields) or "" in fields:
+        raise ValueError("duplicate or empty header")
+    identities = set()
+    missing = [k for k in REQUIRED if k not in (reader.fieldnames or [])]
+    if missing:
+        raise ValueError("Missing columns: " + ", ".join(missing))
+    for row in reader:
+        if max_rows is not None and len(report)>=max_rows:raise ValueError("Too many rows")
+        errors = []
+        if None in row:
+            errors.append("extra columns")
+        card = {k: (v or "").strip() for k, v in row.items() if k is not None}
+        for field in ("start", "end", "deadline", "checked"):
+            value = card.get(field, "")
+            if re.fullmatch(r"[0-9]{2}[.][0-9]{2}[.][0-9]{4}", value):
                 try:
-                    iso(card["checked"])
+                    card[field] = (
+                        datetime.strptime(value, "%d.%m.%Y").date().isoformat()
+                    )
                 except ValueError:
-                    errors.append("invalid checked")
-            for k in REQUIRED:
-                if not card.get(k):
-                    errors.append("missing " + k)
+                    pass  # Report the invalid date below.
+        if card.get("checked"):
             try:
-                if iso(card["start"]) > iso(card["end"]):
-                    errors.append("start after end")
-            except (ValueError, KeyError):
-                errors.append("invalid date")
-            for k in ("source", "secondSource"):
-                if card.get(k) and not valid_url(card[k]):
-                    errors.append("invalid " + k)
-            if card.get("deadline"):
-                try:
-                    iso(card["deadline"])
-                except ValueError:
-                    errors.append("invalid deadline")
-            identity = tuple(
-                " ".join(card[k].casefold().split()) for k in ("title", "city", "start")
-            )
-            if identity in identities and card["id"] not in seen:
-                errors.append("duplicate event")
-            if card.get("id") in seen:
-                errors.append("duplicate ID")
+                iso(card["checked"])
+            except ValueError:
+                errors.append("invalid checked")
+        for k in REQUIRED:
+            if not card.get(k):
+                errors.append("missing " + k)
+        try:
+            if iso(card["start"]) > iso(card["end"]):
+                errors.append("start after end")
+        except (ValueError, KeyError):
+            errors.append("invalid date")
+        for k in ("source", "secondSource"):
+            if card.get(k) and not valid_url(card[k]):
+                errors.append("invalid " + k)
+        if card.get("deadline"):
             try:
-                card["channels"] = parse_channels(card.get("channels", ""))
-            except ValueError as exc:
-                errors.append("invalid channels: " + str(exc))
-            if not errors:
-                seen.add(card["id"])
-                identities.add(identity)
-                card["deadline"] = card.get("deadline") or None
-                card["dateNotes"] = date_notes(card.get("description", ""))
-                accepted.append(
-                    {
-                        k: card[k]
-                        for k in REQUIRED
-                        + (
-                            "channels",
-                            "description",
-                            "secondSource",
-                            "review",
-                            "deadline",
-                            "topic",
-                            "checked",
-                            "dateNotes",
-                        )
-                        if k in card
-                    }
-                )
-            report.append(
+                iso(card["deadline"])
+            except ValueError:
+                errors.append("invalid deadline")
+        identity = tuple(
+            " ".join(card.get(k,"").casefold().split()) for k in ("title", "city", "start")
+        )
+        if identity in identities and card["id"] not in seen:
+            errors.append("duplicate event")
+        if card.get("id") in seen:
+            errors.append("duplicate ID")
+        try:
+            card["channels"] = parse_channels(card.get("channels", ""))
+        except ValueError as exc:
+            errors.append("invalid channels: " + str(exc))
+        if not errors:
+            seen.add(card["id"])
+            identities.add(identity)
+            card["deadline"] = card.get("deadline") or None
+            card["dateNotes"] = date_notes(card.get("description", ""))
+            accepted.append(
                 {
-                    "row": reader.line_num,
-                    "id": card.get("id"),
-                    "review": card.get("review"),
-                    "channelCount": len(card["channels"])
-                    if isinstance(card["channels"], list)
-                    else None,
-                    "empty": [
-                        k
-                        for k in (
-                            "description",
-                            "channels",
-                            "review",
-                            "deadline",
-                            "secondSource",
-                        )
-                        if not card.get(k)
-                    ],
-                    "accepted": not errors,
-                    "errors": errors,
+                    k: card[k]
+                    for k in REQUIRED
+                    + (
+                        "channels",
+                        "description",
+                        "secondSource",
+                        "review",
+                        "deadline",
+                        "topic",
+                        "checked",
+                        "dateNotes",
+                    )
+                    if k in card
                 }
             )
+        report.append(
+            {
+                "row": reader.line_num,
+                "id": card.get("id"),
+                "review": card.get("review"),
+                "channelCount": len(card["channels"])
+                if isinstance(card["channels"], list)
+                else None,
+                "empty": [
+                    k
+                    for k in (
+                        "description",
+                        "channels",
+                        "review",
+                        "deadline",
+                        "secondSource",
+                    )
+                    if not card.get(k)
+                ],
+                "accepted": not errors,
+                "errors": errors,
+            }
+        )
     return accepted, report
 
 

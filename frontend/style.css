@@ -538,3 +538,16 @@ footer{font-size:12px;color:#34445b;padding:15px 7px}footer em{background:#e7eef
 [role=status].status-success:not(:empty){background:#e8f7ef;border:1px solid #d5efdf;color:#17694a;padding:9px 13px}
 [role=status].status-loading:not(:empty){background:#eef3ff;border:1px solid #dfe8ff;color:#31529c}
 [role=status].status-error:not(:empty){background:#fff0e8;color:#993a22;border:1px solid #f3d9ce}
+/* v0.4.1 – self-review: clear next actions and no sticky-header collision */
+.hero-actions{gap:8px;align-items:center;margin-top:12px}.hero-actions button,.hero-actions .primary{margin-top:0}
+.date-next{display:flex;align-items:center;justify-content:space-between;gap:16px;background:#edf3ff;border-color:#dbe7ff}
+.date-next h2,.plan-summary h2{margin:0 0 5px}.date-next p,.plan-summary p{margin:0;color:#52678a}
+.source-list summary{cursor:pointer;color:#526a8e;font-weight:650}.source-list small{display:block;margin:10px 0}
+.plan-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;background:#edf3ff;border-color:#dbe7ff}
+.plan-summary .progress-track{max-width:320px}.plan-controls{justify-content:flex-end;gap:8px}
+.plan-list .line{display:grid;grid-template-columns:minmax(115px,.5fr) minmax(180px,1.3fr) minmax(100px,.9fr) auto auto;gap:10px;padding:8px 0}
+.plan-list .line input{width:100%;margin:0;min-width:0}.plan-list .line input[type=checkbox]{width:auto;margin-right:4px}.plan-list .line small{margin:0;font-size:12px}.plan-list .line button{min-height:32px;padding:5px 8px}
+.material-mode{font-size:12px;padding:8px 10px;border-radius:8px;background:#edf3ff;color:#31529c;margin:0 0 12px}
+@media(max-width:1050px){.plan-summary{grid-template-columns:1fr}.plan-controls{justify-content:flex-start}}
+@media(max-width:820px){header{height:auto;min-height:82px;padding:6px 0 9px;display:grid;grid-template-columns:auto 1fr;gap:3px 8px;align-items:center;justify-items:start}header span{justify-self:end}header>.row{grid-column:1/-1;justify-self:stretch;gap:6px;min-width:0;flex-wrap:wrap}header .row em{font-size:11px;padding:5px 8px}header .row button{min-height:30px;font-size:10px;padding:4px 7px}aside{top:90px}main>.title{margin-top:18px}.date-next{align-items:flex-start;flex-direction:column}.date-next .primary{width:100%}.plan-list .line{grid-template-columns:1fr 1fr;gap:8px;padding:11px 0}.plan-list .line input[aria-label="Действие"]{grid-column:1/-1;grid-row:1}.plan-list .line small{grid-column:1/-1}.plan-list .line label{font-size:12px}.plan-controls{width:100%}.plan-controls .primary{width:100%}}
+.csv-import input[type=file]{font-size:12px;padding:8px}.csv-rows{max-height:300px;overflow:auto}.csv-rows .line{justify-content:space-between;font-size:12px}

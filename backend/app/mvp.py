@@ -162,7 +162,7 @@ def catalog(kind, owner=None):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.4","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.4.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -222,6 +222,45 @@ def save_catalog(request:Request,response:Response,body:dict):
         require(count<50,"Лимит демо: 50 карточек")
         c.execute("INSERT INTO atlas_catalog VALUES (?,?,?) ON CONFLICT(owner,source) DO NOTHING",(owner,item["source"],json.dumps(item,ensure_ascii=False)))
     return {"ok":True,"duplicate":False,"item":item}
+def csv_batch(body):
+    import csv,io
+    from importer import parse_csv
+    raw=body.get("text")
+    require(isinstance(raw,str) and 1<=len(raw.encode("utf-8"))<=200000,"CSV до 200 КБ")
+    text=raw.lstrip("\ufeff")
+    header=text.splitlines()[0] if text.splitlines() else ""
+    delimiter=";" if header.count(";")>=header.count(",") else ","
+    try:
+        cards,report=parse_csv(io.StringIO(text,newline=""),delimiter=delimiter,max_rows=50)
+    except (ValueError,TypeError,KeyError,csv.Error) as e:
+        raise HTTPException(400,"Не удалось разобрать CSV. Нужны столбцы id,title,city,start,end,audience,source; проверьте формат дат и каналов.")
+    for item in cards:
+        item["imported"]=True;item["importKind"]="csv"
+        item["review"]="false" if str(item.get("review","")).lower() in ("false","0","no") else "true"
+        # Unique ID is isolated from bundled synthetic/Telegram IDs.
+        item["id"]="csv-"+hashlib.sha256((item["source"]+"|"+item["id"]).encode()).hexdigest()[:20]
+    return cards,report
+@app.post("/api/catalog/csv/preview")
+def preview_csv(request:Request,response:Response,body:dict):
+    session(request,response)
+    cards,report=csv_batch(body)
+    return {"valid":len(cards),"rejected":sum(not r["accepted"] for r in report),"pending":sum(x["review"]!="false" for x in cards),"rows":report,
+        "cards":[{k:x.get(k) for k in ("title","city","audience","start","end","source","review","deadline")} for x in cards]}
+@app.post("/api/catalog/csv")
+def save_csv(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    require(body.get("confirmed") is True,"Подтвердите проверку данных")
+    cards,report=csv_batch(body)
+    require(bool(cards),"Нет корректных строк")
+    with db() as c:
+        existing={row[0] for row in c.execute("SELECT source FROM atlas_catalog WHERE owner=?",(owner,)).fetchall()}
+        unique={}
+        for item in cards:unique.setdefault(item["source"],item)
+        new=[x for source,x in unique.items() if source not in existing]
+        require(len(existing)+len(new)<=50,"Лимит демо: 50 карточек")
+        for item in new:
+            c.execute("INSERT INTO atlas_catalog VALUES (?,?,?) ON CONFLICT(owner,source) DO NOTHING",(owner,item["source"],json.dumps(item,ensure_ascii=False)))
+    return {"ok":True,"imported":len(new),"skipped":len(cards)-len(new),"rejected":sum(not r["accepted"] for r in report)}
 @app.post("/api/plan")
 def recommend(request:Request,response:Response,body:dict):
     owner,kind=session(request,response)

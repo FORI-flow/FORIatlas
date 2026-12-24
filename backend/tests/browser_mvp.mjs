@@ -6,33 +6,34 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const base=process.env.TEST_BASE||'http://127.0.0.1:18126';
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-first-run']});
 const context=await browser.newContext({viewport:{width:1440,height:900},userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"});
-const page=await context.newPage();page.setDefaultTimeout(10000);
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const page=await context.newPage();page.setDefaultTimeout(25000);
+const errors=[];const modes=[];const mobileChecks=[];const started=Date.now();page.on('pageerror',e=>errors.push(e.message));
 const b=name=>page.getByRole('button',{name,exact:true}).first();
 const ready=()=>page.waitForFunction(()=>!document.querySelector('main')?.inert);
+const mobileCheck=async name=>{await page.evaluate(()=>window.scrollTo(0,0));await page.setViewportSize({width:390,height:844});await page.waitForTimeout(100);const bounds=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,header:document.querySelector('header').getBoundingClientRect().bottom,title:document.querySelector('h1').getBoundingClientRect().top}));assert.equal(bounds.overflow,false,name+': mobile overflow');assert.ok(bounds.title>=bounds.header,name+': sticky header overlap');mobileChecks.push(name);await page.setViewportSize({width:1440,height:900});};
 const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
 try{
- await page.goto(base);await b('Создать мероприятие').waitFor();await shot('01-workspace');
- await b('Создать мероприятие').click();await b('Заполнить пример').click();await shot('02-create');
- await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await shot('03-dates');
+ await page.goto(base);await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
+ await b('Создать мероприятие').click();await b('Заполнить пример').click();await ready();await shot('02-create');await mobileCheck('create');
+ await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await shot('03-dates');await mobileCheck('dates');
  await b('Утвердить дату').click();await page.getByRole('heading',{name:'Где найти вашу аудиторию?'}).waitFor();await ready();
  const channels=page.locator('input[type=checkbox]');assert.equal(await channels.count(),3);
- await channels.nth(0).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===1);await channels.nth(1).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===2);assert.equal(await page.locator('input:checked').count(),2);await shot('04-channels');
+ await channels.nth(0).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===1);await channels.nth(1).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===2);assert.equal(await page.locator('input:checked').count(),2);await shot('04-channels');await mobileCheck('channels');
  await b('Сформировать план').click();await page.getByRole('heading',{name:'Ваш план готов'}).waitFor();await ready();
- assert.equal(await page.getByLabel('Действие',{exact:true}).count(),11);await shot('05-plan');
+ assert.equal(await page.getByLabel('Действие',{exact:true}).count(),11);await shot('05-plan');await mobileCheck('plan');
  await b('Подготовить материалы').click();await page.getByRole('heading',{name:'Материалы для продвижения'}).waitFor();await ready();
- await b('Подготовить черновики').click();await page.getByText('Шаблон: ИИ не использован').waitFor();await ready();
- let plans=await (await context.request.get(base+'/api/plans')).json();let plan=plans[0];assert.equal(Object.keys(plan.links).length,1);assert.ok(Object.values(plan.materials)[0].letter.includes('Пицца-питч МФТИ'));await shot('06-materials');
- await page.getByRole('button',{name:'Демо · клуб технологических стартапов',exact:true}).click();
- await b('Подготовить черновики').click();await page.getByText('Шаблон: ИИ не использован').waitFor();await ready();
- plans=await (await context.request.get(base+'/api/plans')).json();plan=plans[0];assert.equal(Object.keys(plan.links).length,2);
+ await b('Подготовить черновики').click();await page.getByText(/Шаблон: ИИ не использован|Черновик модели; проверьте содержание перед отправкой/).waitFor();await ready();
+ let plans=await (await context.request.get(base+'/api/plans')).json();let plan=plans[0];assert.equal(Object.keys(plan.links).length,1);assert.ok(Object.values(plan.materials)[0].letter.includes('Пицца-питч МФТИ'));modes.push(Object.values(plan.materials)[0].mode);await shot('06-materials');
+ const firstId=Object.keys(plan.materials)[0];const secondId=plan.selectedChannelIds.find(id=>id!==firstId);const secondName=plan.recommendations.channels.find(x=>x.id===secondId).name;await page.getByRole('button',{name:secondName,exact:true}).click();
+ await b('Подготовить черновики').click();await page.getByText(/Шаблон: ИИ не использован|Черновик модели; проверьте содержание перед отправкой/).waitFor();await ready();
+ plans=await (await context.request.get(base+'/api/plans')).json();plan=plans[0];assert.equal(Object.keys(plan.links).length,2);modes.push(plan.materials[secondId].mode);await mobileCheck('materials');
  for(const [i,url] of Object.values(plan.links).entries()){
    const reg=await context.newPage();
    for(let j=0;j<(i===0?3:2);j++)await reg.goto(base+url);
    if(i===0){await reg.getByRole('button',{name:'Подтвердить регистрацию'}).click();await reg.getByText('Регистрация подтверждена').waitFor();}
    await reg.close();
  }
- await b('К результатам').click();await page.getByRole('heading',{name:'Результаты кампании'}).first().waitFor();await ready();await shot('07-results');
+ await b('К результатам').click();await page.getByRole('heading',{name:'Результаты кампании'}).first().waitFor();await ready();await shot('07-results');await mobileCheck('analytics');
  const stats=await (await context.request.get(base+'/api/stats?campaignId='+plan.campaignId)).json();
  assert.equal(stats.reduce((a,x)=>a+x.clicks,0),5);assert.equal(stats.reduce((a,x)=>a+x.signups,0),1);
  await page.reload();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
@@ -40,7 +41,7 @@ try{
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
  await page.setViewportSize({width:1440,height:900});
  await b('Обзор').click();await page.getByRole('heading',{name:'Рабочее пространство'}).waitFor();await shot('09-overview-active');
- await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await shot('10-event-cards');
+ await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await shot('10-event-cards');await mobileCheck('events');
  await b('База событий').click();await page.getByRole('heading',{name:'База событий'}).waitFor();await ready();
  await page.getByLabel('Ссылка на публичный пост').fill('https://t.me/atlas_demo_test/123');
  await page.getByLabel('Текст анонса').fill('Демо · проверка конкурирующего события\n25 января 2027, 18:00\nСобытие для теста');
@@ -49,7 +50,13 @@ try{
  await page.getByLabel('Город / Онлайн').fill('Долгопрудный');await page.getByLabel('Аудитория',{exact:true}).fill('Студенты');
  await page.getByRole('checkbox',{name:/Проверил дату/}).check();
  await shot('11-import-preview');await b('Добавить в базу').click();await page.getByText('Событие добавлено. Учтётся в новых рекомендациях.').waitFor();await ready();await shot('12-import-saved');
- assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,1);
+ assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,1);await mobileCheck('catalog');
+ await page.getByText('Загрузить готовую базу событий (CSV)',{exact:true}).click();
+ await page.locator('input[type=file]').setInputFiles({name:'demo-events.csv',mimeType:'text/csv',buffer:Buffer.from('id;title;city;start;end;audience;source;review;channels\n1;Демо — CSV;Долгопрудный;2027-01-25;2027-01-25;Студенты;https://example.org/csv-demo;false;Канал демо\n2;Демо — на проверке;Долгопрудный;2027-01-28;2027-01-28;Студенты;https://example.org/csv-review;true;Канал демо')});
+ await b('Проверить CSV').click();await page.getByText('2 корректных по формату · 1 на проверке · 0 с ошибками').waitFor();
+ await page.getByRole('checkbox',{name:/Проверил источники/}).check();await b('Импортировать CSV').click();await page.getByText('Добавлено: 2 · дубликаты: 0 · отклонено: 0').waitFor();
+ assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,3);await shot('13-csv-import');
+
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({date:plan.selectedDate,channels:plan.selectedChannelIds.length,statistics:stats,errors}));
+ console.log(JSON.stringify({date:plan.selectedDate,channels:plan.selectedChannelIds.length,statistics:stats,planMode:plan.recommendations.mode,materialModes:modes,mobileChecks,elapsedSec:Math.round((Date.now()-started)/1000),errors}));
  }catch(e){console.error((await page.locator('body').innerText()).slice(0,3500));throw e}finally{await browser.close()}

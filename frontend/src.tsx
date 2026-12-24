@@ -37,7 +37,7 @@ const initial = {
 };
 type Fields = typeof initial;
 const blank: Fields = {...initial,title:'',topic:'',audience:'',venue:'',available:'',goal:'50'};
-type Material = {letter:string;post:string;sent:boolean;tone:string;versions?:{letter:string;post:string}[]};
+type Material = {letter:string;post:string;sent:boolean;tone:string;mode?:"ai"|"rules";versions?:{letter:string;post:string}[]};
 type Channel = {
   placement_permission?: "not_verified";
   evidence?: string;
@@ -283,7 +283,8 @@ function ChannelMap({channels,selected,onSelect}:{channels:Channel[];selected:st
   return <section><h2>Карта каналов</h2><p>Схема по координатам карточек, без подложки карты.</p><div className='map' role='group' aria-label='Координаты каналов'>{located.map(x=><button key={x.id} className={'pin '+(selected===x.id?'primary':'')} style={{left:((x.longitude!-lo)/(hi-lo))*85+7+'%',top:((top-x.latitude!)/(top-bot))*80+10+'%'}} onClick={()=>onSelect(x.id)} aria-label={x.name}>{x.city||'Канал'}</button>)}</div><small>Онлайн-каналы без координат остаются в списке.</small></section>
 }
 type ImportDraft = {title:string;date:string;time:string;city:string;audience:string;source:string;warnings:string[];mode:string};
-type ImportedEvent={id:string;title:string;start:string;city:string;audience:string;source:string};
+type ImportedEvent={id:string;title:string;start:string;city:string;audience:string;source:string;review?:string;importKind?:string};
+type CsvPreview={valid:number;rejected:number;pending:number;rows:{row:number;id?:string;accepted:boolean;errors:string[]}[];cards:{title:string;city:string;audience:string;start:string;end:string;source:string;review:string;deadline:string|null}[]};
 function EventArt({title=''}:{title?:string}){
  const pizza=title.toLowerCase().includes('пицца');
  return <div className={'event-art '+(pizza?'pizza-art':'general-art')} aria-hidden='true'><span className='art-orbit orbit-a'/><span className='art-orbit orbit-b'/>{pizza?<svg className='pizza-illustration' viewBox='0 0 220 180' aria-hidden='true'><defs><linearGradient id='crust' x1='0' x2='1'><stop offset='0' stopColor='#e39a48'/><stop offset='1' stopColor='#cd7329'/></linearGradient><linearGradient id='metal' x1='0' x2='1'><stop offset='0' stopColor='#a5b5c3'/><stop offset='1' stopColor='#51677e'/></linearGradient></defs><ellipse cx='91' cy='155' rx='70' ry='9' fill='#c38d5a' opacity='.18'/><g transform='translate(13 17) rotate(-13 80 80)'><path d='M25 42 Q61 14 112 37 L83 145 Q80 151 75 145Z' fill='#e7a24a' stroke='#9c5d31' strokeWidth='3.7'/><path d='M30 43 Q65 25 106 40 L82 132 Q81 139 76 129Z' fill='#f8cb66' stroke='#c27532' strokeWidth='2'/><path d='M22 40 Q62 11 115 34 Q119 39 113 48 Q67 34 29 52 Q21 50 22 40Z' fill='url(#crust)' stroke='#a1552a' strokeWidth='3'/>{[[52,58],[87,58],[69,82],[81,105]].map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r='8.5' fill='#d65e37' stroke='#a93f2c' strokeWidth='1.5'/><circle cx={x-2} cy={y-2} r='1.1' fill='#ffc390'/></g>)}<path d='M46 74l7 8m33 9l8 3m-28 15l4 4m28-57l4-1' stroke='#779045' strokeWidth='3' strokeLinecap='round'/></g><g transform='translate(126 15) rotate(9 26 66)'><path d='M28 115v21m-22 4h44' stroke='#687e94' strokeWidth='5' strokeLinecap='round'/><path d='M7 68v22a21 21 0 0 0 42 0V68' fill='none' stroke='#536a80' strokeWidth='4' strokeLinecap='round'/><rect x='14' y='16' width='29' height='77' rx='14.5' fill='url(#metal)' stroke='#425971' strokeWidth='3'/>{[28,38,48,58,68,78].map(y=><line key={y} x1='19' x2='38' y1={y} y2={y} stroke='#40566e' strokeWidth='2.4' strokeLinecap='round'/>)}<path d='M23 95h10' stroke='#3b536d' strokeWidth='3'/></g><g fill='none' stroke='#fff7e2' strokeLinecap='round' strokeWidth='2.5'><path d='M38 20q-6-8 1-15m17 14q-6-7 0-13m16 18q-5-6 0-13'/></g></svg>:<CalendarDays className='art-icon calendar-icon' strokeWidth={1.6}/>}<span className='art-dot'/></div>;
@@ -307,7 +308,7 @@ function App() {
   const [ownName,setOwnName]=useState('');
   const [draftStatus,setDraftStatus]=useState('');
   const [selectedMap,setSelectedMap]=useState('');
-  const [importText,setImportText]=useState('');const [importSource,setImportSource]=useState('');const [importDraft,setImportDraft]=useState<ImportDraft|null>(null);const [importConfirm,setImportConfirm]=useState(false);const [catalog,setCatalog]=useState<ImportedEvent[]>([]);
+  const [importText,setImportText]=useState('');const [importSource,setImportSource]=useState('');const [importDraft,setImportDraft]=useState<ImportDraft|null>(null);const [importConfirm,setImportConfirm]=useState(false);const [catalog,setCatalog]=useState<ImportedEvent[]>([]);const [csvText,setCsvText]=useState('');const [csvPreview,setCsvPreview]=useState<CsvPreview|null>(null);const [csvConfirm,setCsvConfirm]=useState(false);const [csvName,setCsvName]=useState('');
   const submitting=useRef(false);
   const [loaded, ready] = useState(false);
   const [list, setList] = useState<Campaign[]>([]),
@@ -601,7 +602,7 @@ function App() {
               {c.recommendations.mode === "rules"
                 ? "Режим правил · без ИИ"
                 : c.recommendations.mode === "ai"
-                  ? "ИИ · ранжирование каналов"
+                  ? "ИИ · приоритет каналов"
                   : "Режим неизвестен"}
             </em>
             {btn(1, "Сменить мероприятие")}
@@ -616,7 +617,7 @@ function App() {
                   <div className='hero-copy'>
                     <span className='eyebrow'>{c?'ТЕКУЩЕЕ МЕРОПРИЯТИЕ':'НАЧНИТЕ ПЛАНИРОВАНИЕ'}</span>
                     <h2>{c?.params.title||'Соберите нужную аудиторию'}</h2>
-                    {c?<><div className='hero-meta'><span><CalendarDays size={15}/>{fmt(c.selectedDate)}</span><span><MapPin size={15}/>{c.params.venues[0].name}</span><span><Users size={15}/>{c.params.goal} участников · цель</span></div><div className='progress-track'><span style={{width:Math.round((c.actions.filter(a=>a.done).length/Math.max(1,c.actions.length))*100)+'%'}}/></div><small>{c.actions.filter(a=>a.done).length} из {c.actions.length} задач выполнено</small><button className='primary' onClick={()=>go(c.stage||2)}>Продолжить <ArrowRight size={16}/></button></>:<><p>Подберите дату, найдите два канала продвижения и получите готовый план.</p><button className='primary' onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример <ArrowRight size={16}/></button></>}
+                    {c?<><div className='hero-meta'><span><CalendarDays size={15}/>{fmt(c.selectedDate)}</span><span><MapPin size={15}/>{c.params.venues[0].name}</span><span><Users size={15}/>{c.params.goal} участников · цель</span></div><div className='progress-track'><span style={{width:Math.round((c.actions.filter(a=>a.done).length/Math.max(1,c.actions.length))*100)+'%'}}/></div><small>{c.actions.filter(a=>a.done).length} из {c.actions.length} задач выполнено</small><button className='primary' onClick={()=>go(c.stage||2)}>Продолжить <ArrowRight size={16}/></button></>:<><p>Atlas проверит доступные даты и пересечения, подберёт каналы для вашей аудитории и поможет подготовить продвижение.</p><div className='row hero-actions'><button className='primary' onClick={()=>go(5)}>Начать планирование <ArrowRight size={16}/></button><button onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример</button></div></>}
                   </div>
                 </div>
                 <div className='recommendation-strip'><div className='strip-icon'><Sparkles size={19}/></div><div><b>{c?.recommendations.mode==='ai'?'Совет ИИ':'Следующий шаг'}</b><p>{c? (c.actions.find(a=>!a.done)?.title||'Проверьте результаты кампании'):'Начните с цели мероприятия. Atlas покажет даты, каналы и ближайшие действия.'}</p></div>{c&&<button className='text-button' onClick={()=>go(c.stage&&c.stage>=6?6:2)}>Открыть план <ArrowRight size={14}/></button>}</div>
@@ -662,8 +663,11 @@ function App() {
               <label>Текст анонса<textarea rows={6} placeholder={'Название мероприятия\n25 января 2027, 18:00\nОписание…'} value={importText} onChange={e=>setImportText(e.target.value)}/></label>
               <button className='primary' disabled={!importText.trim()} onClick={()=>run(async()=>{setImportConfirm(false);setImportDraft(await api('catalog/preview',{text:importText,source:importSource}))})}>Разобрать анонс <ArrowRight size={16}/></button>
               {importDraft&&<div className='import-preview'><h2>Проверьте карточку</h2><small>Извлечение по правилам. Данные не отправляются в модель.</small>{importDraft.warnings.map(x=><p className='subtle-warning' key={x}>{x}</p>)}<div className='fields compact-fields'>{([['title','Название'],['date','Дата'],['time','Время'],['city','Город / Онлайн'],['audience','Аудитория'],['source','Источник']] as [keyof ImportDraft,string][]).map(([k,label])=><label key={k}>{label}<input type={k==='date'?'date':k==='time'?'time':k==='source'?'url':'text'} value={String(importDraft[k])} onChange={e=>{setImportConfirm(false);setImportDraft({...importDraft,[k]:e.target.value})}}/></label>)}</div><label className='confirmation-row'><input type='checkbox' checked={importConfirm} onChange={e=>setImportConfirm(e.target.checked)}/> Проверил дату, аудиторию и исходный публичный пост</label><button className='primary' disabled={!importConfirm||!importDraft.title||!importDraft.date||!importDraft.audience||!importDraft.city||!importDraft.source} onClick={()=>run(async()=>{const out=await api('catalog',{...importDraft,confirmed:true});setCatalog(await api('catalog'));setImportDraft(null);setImportText('');setImportSource('');msg(out.duplicate?'Событие уже в базе':'Событие добавлено. Учтётся в новых рекомендациях.')})}>Добавить в базу</button></div>}
+              <details className='advanced-fields csv-import'><summary>Загрузить готовую базу событий (CSV)</summary><p>До 50 карточек, 200 КБ. Только публичные данные. Сомнительные строки остаются на проверке и не влияют на рекомендации.</p><label>Файл CSV<input type='file' accept='.csv,text/csv,text/plain' onChange={async e=>{const file=e.target.files?.[0];setCsvPreview(null);setCsvConfirm(false);setCsvText('');setCsvName('');if(!file)return;if(file.size>200000){err('CSV должен быть до 200 КБ');return}try{setCsvText(await file.text());setCsvName(file.name)}catch{err('Не удалось прочитать файл')}}}/></label>
+              <button disabled={!csvText} onClick={()=>run(async()=>{setCsvConfirm(false);setCsvPreview(await api('catalog/csv/preview',{text:csvText}))})}>Проверить CSV</button>
+              {csvPreview&&<div className='import-preview'><h2>{csvName}</h2><p>{csvPreview.valid} корректных по формату · {csvPreview.pending} на проверке · {csvPreview.rejected} с ошибками</p><div className='csv-rows'>{csvPreview.cards.map((x,i)=><div className='line' key={i}><div><b>{x.title}</b><small>{x.start} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Источник ↗</a></div><em>{x.review==='false'?'Формат проверен':'На проверке'}</em></div>)}{csvPreview.rows.filter(x=>!x.accepted).map(x=><p className='subtle-warning' key={x.row}>Строка {x.row}: {x.errors.join('; ')}</p>)}</div><label className='confirmation-row'><input type='checkbox' checked={csvConfirm} onChange={e=>setCsvConfirm(e.target.checked)}/> Проверил источники и разрешаю импорт корректных строк</label><button className='primary' disabled={!csvConfirm||!csvPreview.valid} onClick={()=>run(async()=>{const out=await api('catalog/csv',{text:csvText,confirmed:true});setCatalog(await api('catalog'));setCsvText('');setCsvName('');setCsvPreview(null);setCsvConfirm(false);msg('Добавлено: '+out.imported+' · дубликаты: '+out.skipped+' · отклонено: '+out.rejected)})}>Импортировать CSV</button></div>}</details>
             </section>
-            <section><h2>Добавленные события</h2><p>Только записи вашей сессии. Они учитываются при новых рекомендациях дат и каналов.</p>{!catalog.length?<div className='empty-state'><CalendarDays size={28}/><b>Пока нет импортированных событий</b><small>Добавьте первый анонс.</small></div>:catalog.map(x=><div className='line' key={x.id}><div><b>{x.title}</b><small>{fmt(x.start)} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Исходный пост ↗</a></div><em>Проверено вами</em></div>)}</section>
+            <section><h2>Добавленные события</h2><p>Только записи вашей сессии. Они учитываются при новых рекомендациях дат и каналов.</p>{!catalog.length?<div className='empty-state'><CalendarDays size={28}/><b>Пока нет импортированных событий</b><small>Добавьте первый анонс.</small></div>:catalog.map(x=><div className='line' key={x.id}><div><b>{x.title}</b><small>{fmt(x.start)} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Источник ↗</a></div><em>{x.review==='true'?'На проверке':x.importKind==='csv'?'Импорт CSV':'Проверено вами'}</em></div>)}</section>
           </div>
         ) : !c ? (
           empty
@@ -704,7 +708,7 @@ function App() {
                 select={(date) => selectDate(date)}
               />
             </div>
-            <details className='advanced-fields date-warning'><summary>Предупреждения и ограничения</summary>{c.recommendations.warnings.map((x) => (
+            <section className='date-next'><div><h2>Выбрано: {fmt(c.selectedDate)}</h2><p>Далее подберём каналы привлечения и план продвижения.</p></div><button className='primary' onClick={()=>run(async()=>{await persist({...c,stage:3});go(3)})}>Утвердить дату</button></section><details className='advanced-fields date-warning'><summary>Предупреждения и ограничения ({c.recommendations.warnings.length})</summary>{c.recommendations.warnings.map((x) => (
               <p key={x}>{x}</p>
             ))}</details>
             {!!c.recommendations.eventReferences?.length && (
@@ -724,15 +728,15 @@ function App() {
             )}
             {!!c.recommendations.sources?.length && (
               <section>
-                <h2>Источники событий</h2><small>В демо ссылки иллюстративные, не подтверждают внешнее мероприятие.</small>
+                <details className="source-list"><summary>Источники событий ({c.recommendations.sources.length})</summary><small>В демо ссылки иллюстративные, не подтверждают внешнее мероприятие.</small>
                 {c.recommendations.sources.filter(url => /^https?:\/\//.test(url)).map(url => (
                   <div className="line" key={url}>
                     <a href={url} target="_blank" rel="noreferrer">{url}</a>
                   </div>
                 ))}
-              </section>
+              </details></section>
             )}
-            <button className='primary' onClick={()=>run(async()=>{await persist({...c,stage:3});go(3)})}>Утвердить дату</button>
+            
           </>
         ) : page === 3 ? (
           <>
@@ -775,12 +779,24 @@ function App() {
                 </div>
               ))}
             </section>
-            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>{c.recommendations.mode==='ai'?'Совет ИИ':'Как выбрать каналы'}</h2></div><p>Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Материалы продвижения</h2><p>После плана будут доступны письма, посты и индивидуальные ссылки.</p><button disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>К материалам</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
+            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>Как выбрать каналы</h2></div><p>{c.recommendations.mode==='ai'?'ИИ расставил каналы по приоритету. ':''}Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Материалы продвижения</h2><p>После плана будут доступны письма, посты и индивидуальные ссылки.</p><button disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>К материалам</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
 
           </>
         ) : page === 6 ? (
           <>
-            <section>
+            <section className="plan-summary"><div><h2>{draft.filter(a=>a.done).length} из {draft.length} задач выполнено</h2><p>Проверьте сроки и тексты задач. План можно изменить.</p><div className="progress-track"><span style={{width:100*draft.filter(a=>a.done).length/Math.max(1,draft.length)+"%"}}/></div></div>            <div className="row plan-controls">
+              <button
+                className="secondary"
+                disabled={draft.some((a) => !a.date || !a.title.trim())}
+                onClick={() => {update({actions:draft,stage:6});}}
+              >
+                Сохранить план
+              </button>
+              {btn(3, "Сменить каналы")}
+              <button className='primary' disabled={!channels.length||draft.some(a=>!a.title.trim()||!a.date)} onClick={()=>run(async()=>{if(draft.some(a=>c.recommendations.promotionStart&&a.date<c.recommendations.promotionStart))throw Error('Проверьте сроки задач');await persist({...c,actions:draft,stage:7});set(7)})}>Подготовить материалы</button>
+            </div>
+ </section>
+            <section className="plan-list">
               {draft.map((a, i) => (
                 <div className="line" key={i}>
                   {(["date", "title"] as const).map((k) => (
@@ -813,21 +829,10 @@ function App() {
                 Добавить действие
               </button>
             </section>
-            <div className="row">
-              <button
-                className="primary"
-                disabled={draft.some((a) => !a.date || !a.title.trim())}
-                onClick={() => {update({actions:draft,stage:6});}}
-              >
-                Сохранить план
-              </button>
-              {btn(3, "Сменить каналы")}
-              <button className='primary' disabled={!channels.length||draft.some(a=>!a.title.trim()||!a.date)} onClick={()=>run(async()=>{if(draft.some(a=>c.recommendations.promotionStart&&a.date<c.recommendations.promotionStart))throw Error('Проверьте сроки задач');await persist({...c,actions:draft,stage:7});set(7)})}>Подготовить материалы</button>
-            </div>
           </>
         ) : page === 7 ? (
           <>
-            {!channels.length ? <section><p>Выберите канал перед подготовкой материалов.</p>{btn(3,'К каналам',true)}</section>:<div className='materials-layout'><section><h2>Выбранные каналы</h2>{channels.map(x=><button className={materialChannel?.id===x.id?'primary':''} key={x.id} onClick={()=>chooseChannel(x.id)}>{x.name}</button>)}</section><section><h2>Письмо и публикация</h2>{materialChannel&&<><label>Тон<select value={material?.tone||'neutral'} onChange={e=>saveMaterial({tone:e.target.value})}><option value='neutral'>Нейтральный</option><option value='friendly'>Дружелюбный</option><option value='formal'>Деловой</option></select></label><button className='primary' onClick={()=>run(async()=>{let next=c;if(!safeLink(materialChannel.id)){const out=await api('links',{campaignId:c.campaignId,positionId:materialChannel.id,registrationUrl:sessionMode==='demo'?'demo':c.params.registrationUrl||'demo'});next=await persist({...c,links:{...c.links,[materialChannel.id]:out.url}})}const out=await api('materials',{campaignId:c.campaignId,channelId:materialChannel.id,tone:material?.tone||'neutral'});const old=material||{letter:'',post:'',sent:false,tone:'neutral'};await persist({...next,materials:{...next.materials,[materialChannel.id]:{...old,letter:out.letter,post:out.post,versions:[...(old.versions||[]),...(old.letter||old.post?[{letter:old.letter,post:old.post}]:[])]}}});msg(out.reason)})}>{material?.letter?'Новая версия':'Подготовить черновики'}</button><label>Письмо<textarea rows={8} key={materialChannel.id+'letter'+(material?.letter||'')} defaultValue={material?.letter||''} onBlur={e=>saveMaterial({letter:e.target.value})}/></label><button disabled={!material?.letter} onClick={()=>copyText(material?.letter||'')}>Копировать письмо</button><label>Пост<textarea rows={8} key={materialChannel.id+'post'+(material?.post||'')} defaultValue={material?.post||''} onBlur={e=>saveMaterial({post:e.target.value})}/></label><button disabled={!material?.post} onClick={()=>copyText(material?.post||'')}>Копировать пост</button>{!!material?.versions?.length&&<details><summary>Предыдущие версии</summary>{material.versions.map((v,i)=><div key={i}><p>{v.letter}</p><p>{v.post}</p></div>)}</details>}</>}</section><section><h2>Следующее действие</h2><p>{materialChannel?.contact||'Контакт не подтверждён'}</p><p>Обращение: {c.actions.find(a=>a.channelId===materialChannel?.id)?.date||'нет даты'}</p>{materialChannel&&safeLink(materialChannel.id)&&<><a href={safeLink(materialChannel.id)} target='_blank' rel='noreferrer'>{safeLink(materialChannel.id)}</a><button onClick={()=>copyText(safeLink(materialChannel.id))}>Копировать ссылку</button></>}<p>Отправка выполняется только вами вручную.</p><button disabled={!material?.letter} onClick={()=>saveMaterial({sent:!material?.sent})}>{material?.sent?'Отменить отметку':'Отметить отправленным'}</button>{material?.sent&&<em>Отправлено вручную</em>}</section></div>}
+            {!channels.length ? <section><p>Выберите канал перед подготовкой материалов.</p>{btn(3,'К каналам',true)}</section>:<div className='materials-layout'><section><h2>Выбранные каналы</h2>{channels.map(x=><button className={materialChannel?.id===x.id?'primary':''} key={x.id} onClick={()=>chooseChannel(x.id)}>{x.name}</button>)}</section><section><h2>Письмо и публикация</h2>{materialChannel&&<>{material?.mode&&<p className='material-mode'>{material.mode==='ai'?'Черновик ИИ · проверьте перед отправкой':'Редактируемый шаблон · без ИИ'}</p>}<label>Тон<select value={material?.tone||'neutral'} onChange={e=>saveMaterial({tone:e.target.value})}><option value='neutral'>Нейтральный</option><option value='friendly'>Дружелюбный</option><option value='formal'>Деловой</option></select></label><button className='primary' onClick={()=>run(async()=>{let next=c;if(!safeLink(materialChannel.id)){const out=await api('links',{campaignId:c.campaignId,positionId:materialChannel.id,registrationUrl:sessionMode==='demo'?'demo':c.params.registrationUrl||'demo'});next=await persist({...c,links:{...c.links,[materialChannel.id]:out.url}})}const out=await api('materials',{campaignId:c.campaignId,channelId:materialChannel.id,tone:material?.tone||'neutral'});const old=material||{letter:'',post:'',sent:false,tone:'neutral'};await persist({...next,materials:{...next.materials,[materialChannel.id]:{...old,letter:out.letter,post:out.post,mode:out.mode,versions:[...(old.versions||[]),...(old.letter||old.post?[{letter:old.letter,post:old.post}]:[])]}}});msg(out.reason)})}>{material?.letter?'Новая версия':'Подготовить черновики'}</button><label>Письмо<textarea rows={8} key={materialChannel.id+'letter'+(material?.letter||'')} defaultValue={material?.letter||''} onBlur={e=>saveMaterial({letter:e.target.value})}/></label><button disabled={!material?.letter} onClick={()=>copyText(material?.letter||'')}>Копировать письмо</button><label>Пост<textarea rows={8} key={materialChannel.id+'post'+(material?.post||'')} defaultValue={material?.post||''} onBlur={e=>saveMaterial({post:e.target.value})}/></label><button disabled={!material?.post} onClick={()=>copyText(material?.post||'')}>Копировать пост</button>{!!material?.versions?.length&&<details><summary>Предыдущие версии</summary>{material.versions.map((v,i)=><div key={i}><p>{v.letter}</p><p>{v.post}</p></div>)}</details>}</>}</section><section><h2>Следующее действие</h2><p>{materialChannel?.contact||'Контакт не подтверждён'}</p><p>Обращение: {c.actions.find(a=>a.channelId===materialChannel?.id)?.date||'нет даты'}</p>{materialChannel&&safeLink(materialChannel.id)&&<><a href={safeLink(materialChannel.id)} target='_blank' rel='noreferrer'>{safeLink(materialChannel.id)}</a><button onClick={()=>copyText(safeLink(materialChannel.id))}>Копировать ссылку</button></>}<p>Отправка выполняется только вами вручную.</p><button disabled={!material?.letter} onClick={()=>saveMaterial({sent:!material?.sent})}>{material?.sent?'Отменить отметку':'Отметить отправленным'}</button>{material?.sent&&<em>Отправлено вручную</em>}</section></div>}
             {btn(4,'К результатам',true)}
           </>
         ) : (

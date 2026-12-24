@@ -75,6 +75,26 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(self.a.get("/api/catalog").json(),[])
         self.assertEqual(self.a.post("/api/catalog/preview",json={"text":"встреча 25 января"}).json()["date"],"")
         self.assertEqual(self.a.post("/api/catalog/preview",json={"text":raw,"source":"https://evil.example/abc"}).status_code,400)
+    def test_reviewed_csv_batch(self):
+        raw="id;title;city;start;end;audience;source;review;deadline;channels;contact\n"
+        raw+="1;Checked;Долгопрудный;2027-01-25;2027-01-25;Студенты;https://example.org/one;false;;Candidate;do-not-import@example.org\n"
+        raw+="2;Review;Долгопрудный;2027-01-28;2027-01-28;Студенты;https://example.org/two;true;;Candidate;do-not-import@example.org\n"
+        raw+="3;Bad;Долгопрудный;bad;bad;Студенты;https://example.org/three;false;;;\n"
+        r=self.a.post("/api/catalog/csv/preview",json={"text":raw})
+        self.assertEqual(r.status_code,200,r.text);self.assertEqual((r.json()["valid"],r.json()["rejected"],r.json()["pending"]),(2,1,1))
+        self.assertNotIn("do-not-import",r.text)
+        self.assertEqual(self.a.post("/api/catalog/csv",json={"text":raw}).status_code,400)
+        out=self.a.post("/api/catalog/csv",json={"text":raw,"confirmed":True}).json()
+        self.assertEqual(out["imported"],2)
+        self.assertEqual(self.a.post("/api/catalog/csv",json={"text":raw,"confirmed":True}).json()["imported"],0)
+        self.assertEqual(self.b.get("/api/catalog").json(),[])
+        cards=self.a.get("/api/catalog").json()
+        self.assertEqual({x["review"] for x in cards},{"false","true"})
+        self.assertNotIn("do-not-import",str(cards))
+        params={"eventType":"Семинар","title":"Тест","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        rec=self.a.post("/api/plan",json=params).json()
+        self.assertIn("Checked",[x["title"] for x in rec["eventReferences"]])
+        self.assertNotIn("Review",[x["title"] for x in rec["eventReferences"]])
     def test_invalid_and_health(self):
         self.assertTrue(self.a.get("/api/health").json()["ok"])
         self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)

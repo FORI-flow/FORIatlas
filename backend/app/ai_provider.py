@@ -72,10 +72,19 @@ def query(operation,context,session="anonymous"):
         logger.warning("AI %s provider connection failed",operation)
         raise ValueError("provider connection error") from None
     if provider=="cloudflare":
-        if not res.get("success"):raise ValueError("provider error")
-        result=res.get("result",{})
+        if res.get("success") is False:
+            logger.warning("AI %s returned provider failure",operation)
+            raise ValueError("provider error")
+        result=res.get("result",res)
+        if not isinstance(result,dict):
+            logger.warning("AI %s unsupported provider result type",operation)
+            raise ValueError("unsupported provider result type")
         if "response" in result:answer=result["response"]
-        elif result.get("choices"):answer=result["choices"][0]["message"]["content"]
+        elif result.get("choices"):
+            msg=result["choices"][0].get("message",{})
+            answer=msg.get("content")
+            if isinstance(answer,list):
+                answer="".join(part.get("text","") for part in answer if isinstance(part,dict) and part.get("type")=="text")
         else:
             logger.warning("AI %s unsupported provider response envelope",operation)
             raise ValueError("unsupported provider response envelope")
@@ -89,12 +98,18 @@ def query(operation,context,session="anonymous"):
         except json.JSONDecodeError:
             logger.warning("AI %s invalid JSON",operation)
             raise ValueError("invalid JSON") from None
-    if not isinstance(answer,dict):raise ValueError("invalid response")
+    if not isinstance(answer,dict):
+        logger.warning("AI %s missing JSON object",operation)
+        raise ValueError("invalid response")
     if operation=="rankChannels":
         order=answer.get("order")
-        if set(answer)!={"order"} or not isinstance(order,list) or any(type(i) is not int for i in order) or sorted(order)!=list(range(len(context["channels"]))):raise ValueError("invalid order")
+        if set(answer)!={"order"} or not isinstance(order,list) or any(type(i) is not int for i in order) or sorted(order)!=list(range(len(context["channels"]))):
+            logger.warning("AI %s rejected order schema",operation)
+            raise ValueError("invalid order")
     elif operation=="draftMaterials":
-        if set(answer)!={"letter","post"} or any(not isinstance(x,str) or not 1<=len(x)<=3000 or "http" in x.lower() for x in answer.values()):raise ValueError("invalid material")
+        if set(answer)!={"letter","post"} or any(not isinstance(x,str) or not 1<=len(x)<=3000 or "http" in x.lower() for x in answer.values()):
+            logger.warning("AI %s rejected material schema",operation)
+            raise ValueError("invalid material")
     with lock:
         if len(cache)>256:cache.clear()
         cache[key]=answer

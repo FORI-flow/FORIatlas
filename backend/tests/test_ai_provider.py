@@ -20,7 +20,7 @@ class ProviderTest(unittest.TestCase):
         def respond(req,timeout):
             body=json.loads(req.data)
             self.assertEqual(body["response_format"]["json_schema"]["name"],"rankChannels")
-            return io.BytesIO(json.dumps({"success":True,"result":{"choices":[{"message":{"content":"{\"order\":[0,1]}"}}]}}).encode())
+            return io.BytesIO(json.dumps({"choices":[{"message":{"content":"{\"order\":[0,1]}"}}]}).encode())
         with patch.dict(os.environ,{"ATLAS_MODEL":"@cf/google/gemma-4-26b-a4b-it"}),patch.object(ai,"urlopen",side_effect=respond):
             self.assertEqual(ai.rankChannels({"channels":[{},{}]})["order"],[0,1])
     def test_safe_error(self):
