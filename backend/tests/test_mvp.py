@@ -53,6 +53,28 @@ class MVPTests(unittest.TestCase):
         self.assertEqual(self.a.get(f"/api/plans/{cid}").status_code,200)
         self.a.post("/api/reset",json={})
         self.assertEqual(self.a.get(f"/api/plans/{cid}").status_code,404)
+    def test_catalog_import(self):
+        src="https://t.me/atlas_test_channel/123"
+        raw="Демо · открытая встреча\n25 января 2027, 18:00\nhttps://t.me/atlas_test_channel/123"
+        p=self.a.post("/api/catalog/preview",json={"text":raw}).json()
+        self.assertEqual(p["date"],"2027-01-25")
+        self.assertEqual(p["time"],"18:00")
+        self.assertEqual(p["source"],src)
+        self.assertEqual(self.a.post("/api/catalog",json={**p,"city":"Москва","audience":"Студенты"}).status_code,400)
+        item={**p,"city":"Долгопрудный","audience":"Студенты","confirmed":True}
+        r=self.a.post("/api/catalog",json=item).json()
+        self.assertFalse(r["duplicate"])
+        self.assertTrue(self.a.post("/api/catalog",json=item).json()["duplicate"])
+        self.assertEqual(len(self.a.get("/api/catalog").json()),1)
+        self.assertEqual(self.b.get("/api/catalog").json(),[])
+        params={"eventType":"Семинар","title":"Пицца-питч МФТИ","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-21","2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
+        result=self.a.post("/api/plan",json=params).json()
+        self.assertIn(r["item"]["id"],next(d for d in result["recommendedDates"] if d["date"]=="2027-01-25")["conflicts"])
+        self.assertTrue(any(x["name"]=="@atlas_test_channel" for x in result["channels"]))
+        self.a.post("/api/reset",json={})
+        self.assertEqual(self.a.get("/api/catalog").json(),[])
+        self.assertEqual(self.a.post("/api/catalog/preview",json={"text":"встреча 25 января"}).json()["date"],"")
+        self.assertEqual(self.a.post("/api/catalog/preview",json={"text":raw,"source":"https://evil.example/abc"}).status_code,400)
     def test_invalid_and_health(self):
         self.assertTrue(self.a.get("/api/health").json()["ok"])
         self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)

@@ -15,6 +15,7 @@ from fastapi import FastAPI, Request, HTTPException, Response
 from fastapi.responses import FileResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from planner import plan
+from catalog_import import preview as preview_post, card as import_card
 from venues import candidates, label, money
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -32,6 +33,7 @@ CREATE TABLE IF NOT EXISTS atlas_links (code TEXT PRIMARY KEY, campaign TEXT NOT
 CREATE TABLE IF NOT EXISTS atlas_clicks (id TEXT PRIMARY KEY, code TEXT NOT NULL, day TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS atlas_registrations (campaign TEXT NOT NULL, submission TEXT NOT NULL, code TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY(campaign,submission));
 CREATE TABLE IF NOT EXISTS atlas_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS atlas_catalog (owner TEXT NOT NULL, source TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,source));
 """
 def utc():
     return datetime.now(timezone.utc).isoformat()
@@ -151,13 +153,16 @@ def validate_plan(body):
     require(isinstance(body.get("materials",{}),dict))
     require(money(body.get("expenses",0)))
     return body
-def catalog(kind):
+def catalog(kind, owner=None):
     path=ROOT/"tests"/"demo-events.json" if kind=="demo" else pathlib.Path(os.getenv("ATLAS_EVENTS", str(ROOT/"data"/"events.json")))
-    return json.loads(path.read_text()) if path.exists() else []
+    base=json.loads(path.read_text()) if path.exists() else []
+    if owner:
+        with db() as c: base.extend(json.loads(row[0]) for row in c.execute('SELECT payload FROM atlas_catalog WHERE owner=?',(owner,)).fetchall())
+    return base
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.3","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.4","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -182,6 +187,7 @@ def reset(request:Request,response:Response):
             c.execute("DELETE FROM atlas_links WHERE campaign=?",(cid,))
         c.execute("DELETE FROM atlas_campaigns WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_drafts WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_catalog WHERE owner=?",(owner,))
     return {"ok":True}
 @app.get("/api/draft")
 def get_draft(request:Request,response:Response):
@@ -195,6 +201,27 @@ def save_draft(request:Request,response:Response,body:dict):
     require(len(serialized)<30000)
     with db() as c: c.execute("INSERT INTO atlas_drafts VALUES (?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload",(owner,serialized))
     return {"ok":True}
+@app.get("/api/catalog")
+def get_catalog(request:Request,response:Response):
+    owner,_=session(request,response)
+    with db() as c:return [json.loads(x[0]) for x in c.execute("SELECT payload FROM atlas_catalog WHERE owner=? ORDER BY source",(owner,)).fetchall()]
+@app.post("/api/catalog/preview")
+def preview_catalog(request:Request,response:Response,body:dict):
+    session(request,response)
+    try:return preview_post(body.get("text"),body.get("source") or "")
+    except (ValueError,TypeError) as e:raise HTTPException(400,str(e))
+@app.post("/api/catalog")
+def save_catalog(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    try:item=import_card(body)
+    except (ValueError,TypeError,KeyError) as e:raise HTTPException(400,str(e))
+    with db() as c:
+        existing=c.execute("SELECT payload FROM atlas_catalog WHERE owner=? AND source=?",(owner,item["source"])).fetchone()
+        if existing:return {"ok":True,"duplicate":True,"item":json.loads(existing[0])}
+        count=c.execute("SELECT COUNT(*) FROM atlas_catalog WHERE owner=?",(owner,)).fetchone()[0]
+        require(count<50,"Лимит демо: 50 карточек")
+        c.execute("INSERT INTO atlas_catalog VALUES (?,?,?) ON CONFLICT(owner,source) DO NOTHING",(owner,item["source"],json.dumps(item,ensure_ascii=False)))
+    return {"ok":True,"duplicate":False,"item":item}
 @app.post("/api/plan")
 def recommend(request:Request,response:Response,body:dict):
     owner,kind=session(request,response)
@@ -203,7 +230,7 @@ def recommend(request:Request,response:Response,body:dict):
         from zoneinfo import ZoneInfo
         body["promotionStart"]=datetime.now(ZoneInfo("Europe/Moscow")).date().isoformat()
     try:
-        result=plan(body,catalog(kind))
+        result=plan(body,catalog(kind,owner))
         result["demo"]=kind=="demo"
         if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama") and len(result["channels"])>=2:
             try:
@@ -308,7 +335,8 @@ def stats(request:Request,response:Response,campaignId:str):
         for code,channel,target in c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=? ORDER BY channel",(campaignId,)).fetchall():
             rows=c.execute("SELECT day,COUNT(*) FROM atlas_clicks WHERE code=? GROUP BY day ORDER BY day",(code,)).fetchall()
             signups=c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE code=?",(code,)).fetchone()[0] if target=="demo" else None
-            result.append({"positionId":channel,"clicks":sum(x[1] for x in rows),"signups":signups,"days":[{"date":d,"clicks":n} for d,n in rows]})
+            signup_days=c.execute("SELECT day,COUNT(*) FROM atlas_registrations WHERE code=? GROUP BY day ORDER BY day",(code,)).fetchall() if target=="demo" else []
+            result.append({"positionId":channel,"clicks":sum(x[1] for x in rows),"signups":signups,"signupDays":[{"date":d,"count":n} for d,n in signup_days],"days":[{"date":d,"clicks":n} for d,n in rows]})
     return result
 @app.post("/api/materials")
 def materials(request:Request,response:Response,body:dict):

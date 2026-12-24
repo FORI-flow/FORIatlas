@@ -56,3 +56,5 @@ npm run demo
 Для разработки запустить сервер Сани отдельно и выполнить в frontend команду `ATLAS_API=http://127.0.0.1:8000 npm run dev`, заменив порт на фактический. Vite проксирует /api и /r/. Для сборки с внешним сервером задать ATLAS_API при npm run build и раздавать dist с того же адреса, что API. Внешний сервер должен сам обслуживать целевой маршрут после /r/. Не использовать npm run demo для такой сборки.
 
 Команды повторной проверки приведены в backend/README.md.
+
+Updated interface and review-first Telegram import (v0.4): [MVP v0.4 notes](docs/MVP-v0.4.md).

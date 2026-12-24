@@ -38,6 +38,18 @@ try{
  await page.reload();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
  await page.setViewportSize({width:390,height:844});await shot('08-mobile');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
+ await page.setViewportSize({width:1440,height:900});
+ await b('Обзор').click();await page.getByRole('heading',{name:'Рабочее пространство'}).waitFor();await shot('09-overview-active');
+ await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await shot('10-event-cards');
+ await b('База событий').click();await page.getByRole('heading',{name:'База событий'}).waitFor();await ready();
+ await page.getByLabel('Ссылка на публичный пост').fill('https://t.me/atlas_demo_test/123');
+ await page.getByLabel('Текст анонса').fill('Демо · проверка конкурирующего события\n25 января 2027, 18:00\nСобытие для теста');
+ await b('Разобрать анонс').click();await page.getByRole('heading',{name:'Проверьте карточку'}).waitFor();await ready();
+ assert.equal(await page.getByLabel('Дата',{exact:true}).inputValue(),'2027-01-25');
+ await page.getByLabel('Город / Онлайн').fill('Долгопрудный');await page.getByLabel('Аудитория',{exact:true}).fill('Студенты');
+ await page.getByRole('checkbox',{name:/Проверил дату/}).check();
+ await shot('11-import-preview');await b('Добавить в базу').click();await page.getByText('Событие добавлено. Учтётся в новых рекомендациях.').waitFor();await ready();await shot('12-import-saved');
+ assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,1);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({date:plan.selectedDate,channels:plan.selectedChannelIds.length,statistics:stats,errors}));
  }catch(e){console.error((await page.locator('body').innerText()).slice(0,3500));throw e}finally{await browser.close()}

@@ -9,7 +9,7 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
-  Menu,
+  Menu, Pizza, Mic, Sparkles, ArrowRight, ArrowUpRight, MapPin, Users, FileInput, CheckCircle2,
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
@@ -182,7 +182,7 @@ async function loadPlans(): Promise<Campaign[]> {
     }),
   );
 }
-type Stat = { positionId: string; clicks: number; signups: number | null; days?:{date:string;clicks:number}[] };
+type Stat = { positionId: string; clicks: number; signups: number | null; days?:{date:string;clicks:number}[];signupDays?:{date:string;count:number}[] };
 const names = [
   "Обзор",
   "Мероприятия",
@@ -282,17 +282,32 @@ function ChannelMap({channels,selected,onSelect}:{channels:Channel[];selected:st
   const lo=Math.min(...xs)-.03,hi=Math.max(...xs)+.03,bot=Math.min(...ys)-.03,top=Math.max(...ys)+.03;
   return <section><h2>Карта каналов</h2><p>Схема по координатам карточек, без подложки карты.</p><div className='map' role='group' aria-label='Координаты каналов'>{located.map(x=><button key={x.id} className={'pin '+(selected===x.id?'primary':'')} style={{left:((x.longitude!-lo)/(hi-lo))*85+7+'%',top:((top-x.latitude!)/(top-bot))*80+10+'%'}} onClick={()=>onSelect(x.id)} aria-label={x.name}>{x.city||'Канал'}</button>)}</div><small>Онлайн-каналы без координат остаются в списке.</small></section>
 }
+type ImportDraft = {title:string;date:string;time:string;city:string;audience:string;source:string;warnings:string[];mode:string};
+type ImportedEvent={id:string;title:string;start:string;city:string;audience:string;source:string};
+function EventArt({title=''}:{title?:string}){
+ const pizza=title.toLowerCase().includes('пицца');
+ return <div className={'event-art '+(pizza?'pizza-art':'general-art')} aria-hidden='true'><span className='art-orbit orbit-a'/><span className='art-orbit orbit-b'/>{pizza?<svg className='pizza-illustration' viewBox='0 0 220 180' aria-hidden='true'><defs><linearGradient id='crust' x1='0' x2='1'><stop offset='0' stopColor='#e39a48'/><stop offset='1' stopColor='#cd7329'/></linearGradient><linearGradient id='metal' x1='0' x2='1'><stop offset='0' stopColor='#a5b5c3'/><stop offset='1' stopColor='#51677e'/></linearGradient></defs><ellipse cx='91' cy='155' rx='70' ry='9' fill='#c38d5a' opacity='.18'/><g transform='translate(13 17) rotate(-13 80 80)'><path d='M25 42 Q61 14 112 37 L83 145 Q80 151 75 145Z' fill='#e7a24a' stroke='#9c5d31' strokeWidth='3.7'/><path d='M30 43 Q65 25 106 40 L82 132 Q81 139 76 129Z' fill='#f8cb66' stroke='#c27532' strokeWidth='2'/><path d='M22 40 Q62 11 115 34 Q119 39 113 48 Q67 34 29 52 Q21 50 22 40Z' fill='url(#crust)' stroke='#a1552a' strokeWidth='3'/>{[[52,58],[87,58],[69,82],[81,105]].map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r='8.5' fill='#d65e37' stroke='#a93f2c' strokeWidth='1.5'/><circle cx={x-2} cy={y-2} r='1.1' fill='#ffc390'/></g>)}<path d='M46 74l7 8m33 9l8 3m-28 15l4 4m28-57l4-1' stroke='#779045' strokeWidth='3' strokeLinecap='round'/></g><g transform='translate(126 15) rotate(9 26 66)'><path d='M28 115v21m-22 4h44' stroke='#687e94' strokeWidth='5' strokeLinecap='round'/><path d='M7 68v22a21 21 0 0 0 42 0V68' fill='none' stroke='#536a80' strokeWidth='4' strokeLinecap='round'/><rect x='14' y='16' width='29' height='77' rx='14.5' fill='url(#metal)' stroke='#425971' strokeWidth='3'/>{[28,38,48,58,68,78].map(y=><line key={y} x1='19' x2='38' y1={y} y2={y} stroke='#40566e' strokeWidth='2.4' strokeLinecap='round'/>)}<path d='M23 95h10' stroke='#3b536d' strokeWidth='3'/></g><g fill='none' stroke='#fff7e2' strokeLinecap='round' strokeWidth='2.5'><path d='M38 20q-6-8 1-15m17 14q-6-7 0-13m16 18q-5-6 0-13'/></g></svg>:<CalendarDays className='art-icon calendar-icon' strokeWidth={1.6}/>}<span className='art-dot'/></div>;
+}
+function allDays(start:string,end:string){const a=new Date(start+'T12:00Z'),b=new Date(end+'T12:00Z');if(!Number.isFinite(+a)||!Number.isFinite(+b)||a>b||(Number(b)-Number(a))/86400000>60)return '';const days=[];while(a<=b){days.push(a.toISOString().slice(0,10));a.setUTCDate(a.getUTCDate()+1)}return days.join(', ')}
+function RegistrationChart({stats}:{stats:Stat[]}){
+ const known=stats.length>0&&stats.every(x=>x.signups!==null);
+ const grouped:Record<string,number>={};stats.forEach(x=>x.signupDays?.forEach(d=>grouped[d.date]=(grouped[d.date]||0)+d.count));
+ const dates=Object.keys(grouped).sort();if(!known||!dates.length)return <div className='chart-empty'><ChartNoAxesColumn size={35}/><b>Пока нет данных для графика</b><small>После первой подтверждённой регистрации появится динамика.</small></div>;
+ let n=0;const points=dates.map(d=>({d,v:n+=grouped[d]}));const ymax=Math.max(3,Math.ceil(n/3)*3);const span=points.length===1?1:points.length-1;const coords=points.map((p,i)=>[points.length===1?300:50+i/span*500,190-p.v/ymax*150]);
+ return <div className='chart-wrap'><svg role='img' aria-label={'Динамика подтверждённых регистраций: '+n} viewBox='0 0 600 235'>{[40,90,140,190].map((y,i)=><g key={y}><line x1='42' y1={y} x2='558' y2={y} stroke='#e3e8f3' strokeDasharray='4 4'/><text x='32' y={y+4} textAnchor='end' fontSize='10' fill='#748196'>{Math.round(ymax*(3-i)/3)}</text></g>)}<polyline points={coords.map(x=>x.join(',')).join(' ')} fill='none' stroke='#3455e8' strokeWidth='3' strokeLinecap='round'/>{coords.map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r='5' fill='#3455e8'/><text x={x} y={Math.max(15,y-12)} fontSize='13' textAnchor='middle' fill='#152238'>{points[i].v}</text>{(points.length<7||i%Math.ceil(points.length/5)===0)&&<text x={x} y='218' fontSize='10' textAnchor='middle' fill='#748196'>{fmt(points[i].d)}</text>}</g>)}</svg></div>
+}
 function App() {
   const [slots, setSlots] = useState<Slot[]>([]);
   const [sessionMode,setSessionMode]=useState('demo');
   const [realCabinet,setRealCabinet]=useState(false);
-  const [search,setSearch]=useState('');
+  const [search,setSearch]=useState('');const [eventFilter,setEventFilter]=useState('all');
   const [activeChannel,chooseChannel]=useState('');
   const [newDay,setNewDay]=useState('');
   const [newExcluded,setNewExcluded]=useState('');
   const [ownName,setOwnName]=useState('');
   const [draftStatus,setDraftStatus]=useState('');
   const [selectedMap,setSelectedMap]=useState('');
+  const [importText,setImportText]=useState('');const [importSource,setImportSource]=useState('');const [importDraft,setImportDraft]=useState<ImportDraft|null>(null);const [importConfirm,setImportConfirm]=useState(false);const [catalog,setCatalog]=useState<ImportedEvent[]>([]);
   const submitting=useRef(false);
   const [loaded, ready] = useState(false);
   const [list, setList] = useState<Campaign[]>([]),
@@ -372,6 +387,7 @@ function App() {
     err("");
     msg("");
     if (p === 6 && list[i]) edit(list[i].actions);
+    if(p===8)run(async()=>setCatalog(await api('catalog')));
     if(p===7)chooseChannel('');
     set(p);
     window.scrollTo(0, 0);
@@ -419,7 +435,7 @@ function App() {
     } finally {submitting.current=false;}
   }
   const alert = (
-    <div role="status" aria-live="polite">
+    <div role="status" className={error?'status-error':busy?'status-loading':'status-success'} aria-live="polite">
       {busy ? "Загрузка…" : error || note}
     </div>
   );
@@ -492,8 +508,8 @@ function App() {
   function copyText(value:string){if(!value)return;run(async()=>{try{await navigator.clipboard.writeText(value);msg('Скопировано')}catch{err('Браузер заблокировал копирование. Выделите текст и скопируйте вручную.')}})}
   const events = (
     <section>
-      <h2>Текущие мероприятия</h2>
-      <input aria-label='Поиск мероприятий' placeholder='Поиск по названию' value={search} onChange={e=>setSearch(e.target.value)}/>
+      <h2>Мои мероприятия</h2>
+      <div className='table-search'><input aria-label='Поиск мероприятий' placeholder='Поиск по названию' value={search} onChange={e=>setSearch(e.target.value)}/></div>
       {list.map((x, i) => ({x,i})).filter(({x})=>(x.params.title||x.params.eventType).toLowerCase().includes(search.toLowerCase())).map(({x,i}) => (
         <div className="line" key={x.campaignId}>
           <div>
@@ -520,9 +536,9 @@ function App() {
     <>
       <aside inert={busy} className={open ? "show" : ""}>
         <button className="brand" onClick={() => go(0)}>
-          FORI <strong>Atlas</strong>
+          <span className='logo-mark'>A</span><span className='logo-name'>FORI <strong>Atlas</strong><small>ОСП МФТИ</small></span>
         </button>
-        <small>ОСП МФТИ</small>
+        <div className='nav-caption'>Рабочее пространство</div>
         <nav>
           {icons.map((Icon, i) => (
             <button
@@ -534,6 +550,7 @@ function App() {
               {names[i]}
             </button>
           ))}
+          <button className={page===8?'active':''} onClick={()=>go(8)}><FileInput size={18}/> База событий</button>
         </nav>
         <footer>
           <em>АБ</em>
@@ -563,8 +580,8 @@ function App() {
                 : page === 3
                   ? "Где найти вашу аудиторию?"
                   : page === 4
-                    ? "Результаты кампании"
-                    : names[page]}
+                    ? 'Результаты кампании'
+                    : page===8?'База событий':names[page]}
           </h1>
           {page < 2 && (
             <button className="primary" onClick={() => go(5)}>
@@ -574,8 +591,8 @@ function App() {
           )}
         </div>
         {page !== 5 && alert}
-        {(page>=2&&page<=3||page>=5||page===4)&&c&&<div className='steps' aria-label='Этап кампании'>{['Событие','Дата','Каналы','План','Материалы','Результаты'].map((name,i)=><span key={name} className={([5,2,3,6,7,4][i]===page?'current':'')}>{i+1}. {name}</span>)}</div>}
-        {c && page > 1 && page !== 5 && (
+        {(page>=2&&page<=3||page>=5&&page<8||page===4)&&c&&<div className='steps' aria-label='Этап кампании'>{['Событие','Дата','Каналы','План','Материалы','Результаты'].map((name,i)=><span key={name} className={([5,2,3,6,7,4][i]===page?'current':'')}>{i+1}. {name}</span>)}</div>}
+        {c && page > 1 && page !== 5 && page<8 && (
           <div className="row info">
             <b>
               {c.params.title || c.params.eventType} · {fmt(c.selectedDate)}
@@ -591,163 +608,63 @@ function App() {
           </div>
         )}
         {page === 0 ? (
-          <>
-            <div className="grid">
-              {events}
-              <Calendar
-                date={c?.selectedDate || "2027-01-01"}
-                marks={list.map((x) => x.selectedDate)}
-                select={(s) =>
-                  go(
-                    2,
-                    list.findIndex((x) => x.selectedDate === s),
-                  )
-                }
-              />
-            </div>
-            <section>
-              <h2>Ближайшие действия</h2>
-              {c?.actions.length ? (
-                c.actions.map((a, i) => (
-                  <div className="line" key={i}>
-                    <strong>{fmt(a.date)}</strong>
-                    <div>
-                      {a.title}
-                      <small>{c.params.title || c.params.eventType}</small>
-                    </div>
-                    {btn(6, "Открыть план")}
+          <div className='workspace-grid'>
+            <div className='workspace-left'>
+              <section className='hero-card'>
+                <div className='hero-main'>
+                  <EventArt title={c?.params.title||'Пицца-питч'}/>
+                  <div className='hero-copy'>
+                    <span className='eyebrow'>{c?'ТЕКУЩЕЕ МЕРОПРИЯТИЕ':'НАЧНИТЕ ПЛАНИРОВАНИЕ'}</span>
+                    <h2>{c?.params.title||'Соберите нужную аудиторию'}</h2>
+                    {c?<><div className='hero-meta'><span><CalendarDays size={15}/>{fmt(c.selectedDate)}</span><span><MapPin size={15}/>{c.params.venues[0].name}</span><span><Users size={15}/>{c.params.goal} участников · цель</span></div><div className='progress-track'><span style={{width:Math.round((c.actions.filter(a=>a.done).length/Math.max(1,c.actions.length))*100)+'%'}}/></div><small>{c.actions.filter(a=>a.done).length} из {c.actions.length} задач выполнено</small><button className='primary' onClick={()=>go(c.stage||2)}>Продолжить <ArrowRight size={16}/></button></>:<><p>Подберите дату, найдите два канала продвижения и получите готовый план.</p><button className='primary' onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример <ArrowRight size={16}/></button></>}
                   </div>
-                ))
-              ) : (
-                <p>Пока нет запланированных действий.</p>
-              )}
-            </section>
-          </>
-        ) : page === 1 ? (
-          events
-        ) : page === 5 ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(create);
-            }}
-          >
-            <section><div className='row'><button type='button' className={!f.fixedDate?'primary':''} onClick={()=>form({...f,fixedDate:false})}>Подобрать дату</button><button type='button' className={f.fixedDate?'primary':''} onClick={()=>form({...f,fixedDate:true})}>Дата известна</button><button type='button' onClick={()=>{form(initial);setSlots([])}}>Заполнить пример</button><small>{draftStatus}</small></div></section>
-            <section className="fields">
-              {(
-                Object.entries({
-                  title: "Название",
-                  topic: "Тематика",
-                  city: "Город",
-                  eventType: "Тип мероприятия",
-                  audience: "Аудитория",
-                  format: "Формат",
-                  venue: "Место проведения",
-                  start: f.fixedDate?'Дата мероприятия':'Начало периода',
-                  ...(f.fixedDate?{}:{end:'Конец периода'}),
-                  budget: "Бюджет, ₽",
-                  cost: "Стоимость площадки, ₽",
-                  registrationUrl:'Ссылка регистрации (необязательно)',
-                  own: "Собственные каналы через запятую",
-                  goal: "Цель, участников",
-                }) as [keyof Fields, string][]
-              ).map(([k, label]) => (
-                <label key={k}>
-                  {label}
-                  <input
-                    required={
-                      ![
-                        "excluded",
-                        "own",
-                        "city",
-                        "title",
-                        "topic",
-                        "format",
-                        "registrationUrl",
-                      ].includes(k)
-                    }
-                    type={
-                      k==='goal'?'number':k==='registrationUrl'?'url':typeof f[k] === "number"
-                        ? "number"
-                        : ["start", "end"].includes(k)
-                          ? "date"
-                          : "text"
-                    }
-                    min={k==='goal'?1:typeof f[k] === 'number'?0:undefined}
-                    value={String(f[k])}
-                    onChange={(e) =>
-                      form({
-                        ...f,
-                        [k]:
-                          typeof f[k] === "number"
-                            ? Number(e.target.value)
-                            : e.target.value,
-                      })
-                    }
-                  />
-                </label>
-              ))}
-            </section>
-            {!f.fixedDate&&<section><h2>Доступные дни</h2><p>Добавьте свободные даты площадки. Выберите недоступные дни отдельно.</p><div className='row'><input aria-label='Свободный день' type='date' min={f.start} max={f.end} value={newDay} onChange={e=>setNewDay(e.target.value)}/><button type='button' disabled={!newDay||newDay<f.start||newDay>f.end} onClick={()=>{form({...f,available:[...new Set([...f.available.split(',').map(x=>x.trim()).filter(Boolean),newDay])].sort().join(', ')});setNewDay('')}}>Добавить день</button></div><div className='chips'>{f.available.split(',').map(x=>x.trim()).filter(Boolean).map(d=><button type='button' key={d} onClick={()=>form({...f,available:f.available.split(',').map(x=>x.trim()).filter(x=>x!==d).join(', ')})}>{fmt(d)} ×</button>)}</div><div className='row'><input aria-label='Недоступный день' type='date' value={newExcluded} onChange={e=>setNewExcluded(e.target.value)}/><button type='button' disabled={!newExcluded} onClick={()=>{form({...f,excluded:[...new Set([...f.excluded.split(',').map(x=>x.trim()).filter(Boolean),newExcluded])].sort().join(', ')});setNewExcluded('')}}>Исключить день</button></div><div className='chips'>{f.excluded.split(',').map(x=>x.trim()).filter(Boolean).map(d=><button type='button' key={d} onClick={()=>form({...f,excluded:f.excluded.split(',').map(x=>x.trim()).filter(x=>x!==d).join(', ')})}>{fmt(d)} ×</button>)}</div></section>}
-            <section>
-              <h2>Время доступности площадки</h2>
-              <p>
-                Местное время. Если часы неизвестны, оставьте список пустым.
-              </p>
-              {slots.map((slot, i) => (
-                <div className="line slots" key={i}>
-                  {(["date", "start", "end"] as const).map((k) => (
-                    <label key={k}>
-                      {k === "date"
-                        ? "Свободная дата"
-                        : k === "start"
-                          ? "С"
-                          : "До"}
-                      <input
-                        type={k === "date" ? "date" : "time"}
-                        required
-                        value={slot[k]}
-                        onChange={(e) =>
-                          setSlots(
-                            slots.map((v, j) =>
-                              j === i ? { ...v, [k]: e.target.value } : v,
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setSlots(slots.filter((_, j) => j !== i))}
-                  >
-                    Убрать интервал
-                  </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                onClick={() =>
-                  setSlots([
-                    ...slots,
-                    {
-                      date: f.fixedDate?f.start:(f.available.split(',')[0].trim()||f.start),
-                      start: "",
-                      end: "",
-                    },
-                  ])
-                }
-              >
-                Добавить интервал
-              </button>
+                <div className='recommendation-strip'><div className='strip-icon'><Sparkles size={19}/></div><div><b>{c?.recommendations.mode==='ai'?'Совет ИИ':'Следующий шаг'}</b><p>{c? (c.actions.find(a=>!a.done)?.title||'Проверьте результаты кампании'):'Начните с цели мероприятия. Atlas покажет даты, каналы и ближайшие действия.'}</p></div>{c&&<button className='text-button' onClick={()=>go(c.stage&&c.stage>=6?6:2)}>Открыть план <ArrowRight size={14}/></button>}</div>
+              </section>
+              {events}
+            </div>
+            <div className='workspace-right'>
+              <Calendar date={c?.selectedDate||'2027-01-01'} marks={list.map(x=>x.selectedDate)} select={s=>go(2,list.findIndex(x=>x.selectedDate===s))}/>
+              <section className='dashboard-actions'><div className='row'><h2>Ближайшие действия</h2>{c&&<button className='icon' aria-label='Открыть весь план' onClick={()=>go(6)}><ArrowUpRight size={17}/></button>}</div>{c?.actions.length?c.actions.filter(a=>!a.done).slice(0,3).map((a,i)=><div className='dashboard-task' key={i}><span className='task-check'/><small>{fmt(a.date)}</small><b>{a.title}</b></div>):<p>Задачи появятся после выбора каналов.</p>}{c&&<button className='text-button' onClick={()=>go(c.stage&&c.stage>=6?6:2)}>Все действия <ArrowRight size={15}/></button>}</section>
+              <section className='import-short'><div className='import-symbol'><FileInput size={20}/></div><h2>База событий</h2><p>Добавьте публичный анонс из Telegram, чтобы учесть пересечения при выборе даты.</p><button onClick={()=>go(8)}>Импорт события</button></section>
+            </div>
+          </div>
+        ) : page === 1 ? (
+          <><div className='filter-bar'><div className='filter-tabs'>{[['all','Все'],['active','В работе'],['draft','Подготовка']].map(([key,title])=><button className={eventFilter===key?'primary':''} key={key} onClick={()=>setEventFilter(key)}>{title} {key==='all'?list.length:key==='active'?list.filter(x=>(x.stage||2)>=3).length:list.filter(x=>(x.stage||2)<3).length}</button>)}</div><input aria-label='Поиск мероприятий' placeholder='Поиск мероприятий' value={search} onChange={e=>setSearch(e.target.value)}/></div><div className='event-cards'>{list.map((x,i)=>({x,i})).filter(({x})=>(eventFilter==='all'||(eventFilter==='active'?(x.stage||2)>=3:(x.stage||2)<3))&&(x.params.title||x.params.eventType).toLowerCase().includes(search.toLowerCase())).map(({x,i})=><section className='event-card' key={x.campaignId}><div className='event-card-head'><EventArt title={x.params.title||''}/><div><em>{(x.stage||2)>=3?'В работе':'Подготовка'}</em><h2>{x.params.title||x.params.eventType}</h2><small>{fmt(x.selectedDate)} · {x.params.venues[0].name} · {x.params.format||'Формат не указан'}</small><small>Цель — {x.params.goal} участников</small><div className='progress-track'><span style={{width:Math.round((x.actions.filter(a=>a.done).length/Math.max(1,x.actions.length))*100)+'%'}}/></div><small>{x.actions.filter(a=>a.done).length} из {x.actions.length} задач</small></div></div><div className='recommendation-strip'><Sparkles size={16}/><div><b>Следующий шаг</b><p>{x.actions.find(a=>!a.done)?.title||'Проверить результаты'}</p></div></div><div className='row'><button className='primary' onClick={()=>go(x.stage||2,i)}>Продолжить</button><button onClick={()=>go(4,i)}>Результаты</button><button className='text-button' onClick={()=>go(2,i)}>Изменить дату</button></div></section>)}<button className='new-event-card' onClick={()=>{form(blank);setSlots([]);go(5)}}><Plus size={27}/><b>Создать новое мероприятие</b><small>Начните с цели и даты</small></button></div></>
+        ) : page === 5 ? (
+          <form className='create-layout' onSubmit={e=>{e.preventDefault();run(create)}}>
+            <section className='form-core'><div className='row form-heading'><div><h2>О мероприятии</h2><p>Что организуете, для кого и какой результат нужен?</p></div><button type='button' onClick={()=>{form(initial);setSlots([])}}>Заполнить пример</button></div>
+              <div className='fields compact-fields'>
+                <label className='field-wide'>Название<input required placeholder='Например, Пицца-питч МФТИ' value={f.title} onChange={e=>form({...f,title:e.target.value})}/></label>
+                <label>Тематика<input required placeholder='Технологическое предпринимательство' value={f.topic} onChange={e=>form({...f,topic:e.target.value})}/></label>
+                <label>Аудитория<input required placeholder='Студенты, стартап-команды' value={f.audience} onChange={e=>form({...f,audience:e.target.value})}/></label>
+                <label>Своя площадка<input required placeholder='МФТИ, аудитория…' value={f.venue} onChange={e=>form({...f,venue:e.target.value})}/></label>
+                <label>Цель, участников<input required type='number' min='1' max='100000' value={f.goal} onChange={e=>form({...f,goal:e.target.value})}/></label>
+                <label>Бюджет продвижения, ₽<input type='number' min='0' value={f.budget} onChange={e=>form({...f,budget:Number(e.target.value)})}/></label>
+              </div>
+              <details className='advanced-fields'><summary>Дополнительные параметры</summary><div className='fields compact-fields'>
+                {([['city','Город'],['eventType','Тип мероприятия'],['format','Формат'],['cost','Стоимость площадки, ₽'],['own','Собственные каналы через запятую'],['registrationUrl','Ссылка регистрации']] as [keyof Fields,string][]).map(([k,label])=><label key={k}>{label}<input type={k==='cost'?'number':k==='registrationUrl'?'url':'text'} min={k==='cost'?0:undefined} value={String(f[k])} onChange={e=>form({...f,[k]:k==='cost'?Number(e.target.value):e.target.value})}/></label>)}
+              </div></details>
             </section>
-            <p>Собственные каналы необязательны. Укажите только доступные вам каналы.</p>
-            <p>Регистрация тестовая. Кампания сохранится на сервере.</p>
-            <div>{alert}</div>
-            <button disabled={busy} className="primary">
-              {f.fixedDate?'Проверить дату и подобрать каналы':'Подобрать даты'}
-            </button>
+            <section className='form-date'><h2>Когда провести?</h2><p>Укажите известную дату или период, в котором площадка доступна.</p>
+              <div className='segmented'><button type='button' className={!f.fixedDate?'primary':''} onClick={()=>form({...f,fixedDate:false})}>Подобрать дату</button><button type='button' className={f.fixedDate?'primary':''} onClick={()=>form({...f,fixedDate:true})}>Дата известна</button></div>
+              <div className='fields compact-fields'><label>{f.fixedDate?'Дата мероприятия':'Начало периода'}<input type='date' required value={f.start} onChange={e=>form({...f,start:e.target.value})}/></label>{!f.fixedDate&&<label>Конец периода<input type='date' min={f.start} required value={f.end} onChange={e=>form({...f,end:e.target.value})}/></label>}</div>
+              {!f.fixedDate&&<div className='availability'><b>Доступные дни площадки</b><div className='row'><button type='button' onClick={()=>{const v=allDays(f.start,f.end);if(!v){err('Укажите период до 61 дня');return}form({...f,available:v})}}>Все дни периода доступны</button><button type='button' className='text-button' onClick={()=>form({...f,available:''})}>Очистить</button></div><div className='row'><input aria-label='Свободный день' type='date' min={f.start} max={f.end} value={newDay} onChange={e=>setNewDay(e.target.value)}/><button type='button' disabled={!newDay||newDay<f.start||newDay>f.end} onClick={()=>{form({...f,available:[...new Set([...f.available.split(',').map(x=>x.trim()).filter(Boolean),newDay])].sort().join(', ')});setNewDay('')}}>Добавить день</button></div><div className='chips'>{f.available.split(',').map(x=>x.trim()).filter(Boolean).map(d=><button type='button' key={d} onClick={()=>form({...f,available:f.available.split(',').map(x=>x.trim()).filter(x=>x!==d).join(', ')})}>{fmt(d)} ×</button>)}</div>
+              <details className='advanced-fields'><summary>Исключить недоступные дни</summary><div className='row'><input aria-label='Недоступный день' type='date' value={newExcluded} onChange={e=>setNewExcluded(e.target.value)}/><button type='button' disabled={!newExcluded} onClick={()=>{form({...f,excluded:[...new Set([...f.excluded.split(',').map(x=>x.trim()).filter(Boolean),newExcluded])].sort().join(', ')});setNewExcluded('')}}>Исключить день</button></div><div className='chips'>{f.excluded.split(',').map(x=>x.trim()).filter(Boolean).map(d=><button type='button' key={d} onClick={()=>form({...f,excluded:f.excluded.split(',').map(x=>x.trim()).filter(x=>x!==d).join(', ')})}>{fmt(d)} ×</button>)}</div></details></div>}
+              <details className='advanced-fields'><summary>Уточнить время (необязательно)</summary>{slots.map((slot,i)=><div className='line slots' key={i}>{(['date','start','end'] as const).map(k=><label key={k}>{k==='date'?'Дата':k==='start'?'С':'До'}<input type={k==='date'?'date':'time'} value={slot[k]} onChange={e=>setSlots(slots.map((v,j)=>j===i?{...v,[k]:e.target.value}:v))}/></label>)}<button type='button' onClick={()=>setSlots(slots.filter((_,j)=>j!==i))}>Убрать</button></div>)}<button type='button' onClick={()=>setSlots([...slots,{date:f.fixedDate?f.start:(f.available.split(',')[0].trim()||f.start),start:'',end:''}])}>Добавить интервал</button></details>
+            </section>
+            <section className='create-outcome'><div className='row'><div className='strip-icon'><Sparkles size={22}/></div><h2>Что получите</h2></div><div><CheckCircle2 size={17}/> Сравнение дат и причины выбора</div><div><CheckCircle2 size={17}/> До двух подходящих каналов</div><div><CheckCircle2 size={17}/> План, тексты и ссылки для продвижения</div><p>Площадку вы выбираете сами. Atlas не обещает количество посетителей.</p><small>{draftStatus}</small>{alert}<button disabled={busy} className='primary' type='submit'>{f.fixedDate?'Проверить дату и подобрать каналы':'Подобрать даты'} <ArrowRight size={18}/></button></section>
           </form>
+        ) : page === 8 ? (
+          <div className='catalog-layout'>
+            <section><h2>Добавить событие из Telegram</h2><p>Вставьте текст публичного анонса и ссылку на пост. Atlas выделит дату и название для ручной проверки. Личные чаты не импортируются.</p>
+              <label>Ссылка на публичный пост<input type='url' placeholder='https://t.me/channel/123' value={importSource} onChange={e=>setImportSource(e.target.value)}/></label>
+              <label>Текст анонса<textarea rows={6} placeholder={'Название мероприятия\n25 января 2027, 18:00\nОписание…'} value={importText} onChange={e=>setImportText(e.target.value)}/></label>
+              <button className='primary' disabled={!importText.trim()} onClick={()=>run(async()=>{setImportConfirm(false);setImportDraft(await api('catalog/preview',{text:importText,source:importSource}))})}>Разобрать анонс <ArrowRight size={16}/></button>
+              {importDraft&&<div className='import-preview'><h2>Проверьте карточку</h2><small>Извлечение по правилам. Данные не отправляются в модель.</small>{importDraft.warnings.map(x=><p className='subtle-warning' key={x}>{x}</p>)}<div className='fields compact-fields'>{([['title','Название'],['date','Дата'],['time','Время'],['city','Город / Онлайн'],['audience','Аудитория'],['source','Источник']] as [keyof ImportDraft,string][]).map(([k,label])=><label key={k}>{label}<input type={k==='date'?'date':k==='time'?'time':k==='source'?'url':'text'} value={String(importDraft[k])} onChange={e=>{setImportConfirm(false);setImportDraft({...importDraft,[k]:e.target.value})}}/></label>)}</div><label className='confirmation-row'><input type='checkbox' checked={importConfirm} onChange={e=>setImportConfirm(e.target.checked)}/> Проверил дату, аудиторию и исходный публичный пост</label><button className='primary' disabled={!importConfirm||!importDraft.title||!importDraft.date||!importDraft.audience||!importDraft.city||!importDraft.source} onClick={()=>run(async()=>{const out=await api('catalog',{...importDraft,confirmed:true});setCatalog(await api('catalog'));setImportDraft(null);setImportText('');setImportSource('');msg(out.duplicate?'Событие уже в базе':'Событие добавлено. Учтётся в новых рекомендациях.')})}>Добавить в базу</button></div>}
+            </section>
+            <section><h2>Добавленные события</h2><p>Только записи вашей сессии. Они учитываются при новых рекомендациях дат и каналов.</p>{!catalog.length?<div className='empty-state'><CalendarDays size={28}/><b>Пока нет импортированных событий</b><small>Добавьте первый анонс.</small></div>:catalog.map(x=><div className='line' key={x.id}><div><b>{x.title}</b><small>{fmt(x.start)} · {x.city} · {x.audience}</small><a target='_blank' rel='noreferrer' href={x.source}>Исходный пост ↗</a></div><em>Проверено вами</em></div>)}</section>
+          </div>
         ) : !c ? (
           empty
         ) : page === 2 ? (
@@ -787,9 +704,9 @@ function App() {
                 select={(date) => selectDate(date)}
               />
             </div>
-            {c.recommendations.warnings.map((x) => (
+            <details className='advanced-fields date-warning'><summary>Предупреждения и ограничения</summary>{c.recommendations.warnings.map((x) => (
               <p key={x}>{x}</p>
-            ))}
+            ))}</details>
             {!!c.recommendations.eventReferences?.length && (
               <section>
                 <h2>События с похожей аудиторией</h2>
@@ -819,9 +736,9 @@ function App() {
           </>
         ) : page === 3 ? (
           <>
-            <div className='channels-layout'><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/>
+            <div className='campaign-select'><label>Мероприятие <select value={c.campaignId} onChange={e=>go(3,list.findIndex(x=>x.campaignId===e.target.value))}>{list.map(x=><option value={x.campaignId} key={x.campaignId}>{x.params.title||x.params.eventType}</option>)}</select></label></div><div className='metric-row'><section><small>Подключено каналов</small><strong>{channels.length} из 2</strong><small>Выбранные каналы продвижения</small></section><section><small>Готовые материалы</small><strong>{channels.filter(x=>c.materials?.[x.id]?.letter).length}</strong><small>Тексты для вашей проверки</small></section><section><small>Отправлено вручную</small><strong>{channels.filter(x=>c.materials?.[x.id]?.sent).length}</strong><small>Не отправляем автоматически</small></section></div><div className='channels-layout'>
             <section>
-              <h2>Каналы продвижения · {c.selectedChannelIds.length} из 2</h2>
+              <div className='row'><h2>Рекомендуемые каналы</h2><em>{c.selectedChannelIds.length} из 2</em></div>
               {!c.recommendations.channels.length && (
                 <p>Подходящих каналов нет. Добавьте свой канал или сохраните черновик.</p>
               )}
@@ -843,15 +760,13 @@ function App() {
                       })
                     }
                   />
-                  <div>
-                    <b>{x.name}</b>
+                  <div className='channel-card-head'><span className='channel-avatar'><Radio size={21}/></span><div><b>{x.name}</b>
                     <small>
                       {x.reason} ·{" "}
                       {x.date ? fmt(x.date) : "Дата размещения не задана"}
-                    </small>
+                    </small></div>
                   </div>
-                  <small>{x.city||'Город не указан'} · {x.type||'Тип не указан'} · {x.cost===undefined?'Стоимость неизвестна':x.cost+' ₽'}</small>{x.audience&&<small>Аудитория: {x.audience}</small>}{x.contact&&<small>Контакт: {x.contact}</small>}{x.risk&&<small>{x.risk}</small>}{x.verifiedAt&&<small>Проверено: {x.verifiedAt}</small>}
-                  {x.evidence && <small>{x.evidence}</small>}
+                  <small className='channel-meta'>{x.city||'Город не указан'} · {x.type||'Тип не указан'} · {x.cost===undefined?'Стоимость неизвестна':x.cost+' ₽'}</small>{x.audience&&<small>Аудитория: {x.audience}</small>}<details className='channel-details'><summary>Почему подходит и условия</summary>{x.contact&&<small>Контакт: {x.contact}</small>}{x.risk&&<small>{x.risk}</small>}{x.verifiedAt&&<small>Проверено: {x.verifiedAt}</small>}{x.evidence && <small>{x.evidence}</small>}</details>
                   {x.url && /^https?:\/\//.test(x.url) && (
                     <a href={x.url} target="_blank" rel="noreferrer">
                       Источник ↗
@@ -860,8 +775,8 @@ function App() {
                 </div>
               ))}
             </section>
-            </div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
-            <button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button>
+            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>{c.recommendations.mode==='ai'?'Совет ИИ':'Как выбрать каналы'}</h2></div><p>Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Материалы продвижения</h2><p>После плана будут доступны письма, посты и индивидуальные ссылки.</p><button disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>К материалам</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
+
           </>
         ) : page === 6 ? (
           <>
@@ -917,25 +832,9 @@ function App() {
           </>
         ) : (
           <>
-            <section>
-              <h2>Результаты кампании</h2><div className='metrics'><div><small>Каналы</small><strong>{channels.length}</strong></div><div><small>Переходы</small><strong>{stats.length?stats.reduce((n,x)=>n+x.clicks,0):'—'}</strong></div><div><small>Регистрации</small><strong>{stats.length&&stats.every(x=>x.signups!==null)?stats.reduce((n,x)=>n+(x.signups||0),0):'—'}</strong></div><div><small>Факт расходов, ₽</small><strong>{c.expenses??'—'}</strong></div></div><label>Фактические расходы (не бюджет)<input key={c.expenses} type='number' min='0' defaultValue={c.expenses??''} onBlur={e=>{if(e.target.value!==''&&Number(e.target.value)>=0)update({expenses:Number(e.target.value)})}}/></label><small>Подтверждённые регистрации доступны только по тестовой ссылке. Внешняя интеграция не подключена.</small>
-              {!stats.length && <p>Статистики пока нет.</p>}
-              {stats.map((x) => (
-                <div className="line" key={x.positionId}>
-                  <div>
-                    {c.recommendations.channels.find(
-                      (y) => y.id === x.positionId,
-                    )?.name || x.positionId}
-                  </div>
-                  <b>Переходы — {x.clicks}</b>
-                  <b>Регистрации — {x.signups ?? '—'}</b><small>{x.days?.map(d=>fmt(d.date)+': '+d.clicks).join(' · ')||'Нет переходов по дням'}</small>
-                </div>
-              ))}
-            </section>
-            <div className="row">
-              <button onClick={refresh}>Обновить</button>
-              {btn(7, "К материалам")}
-            </div>
+            <div className='campaign-select'><label>Мероприятие <select value={c.campaignId} onChange={e=>go(4,list.findIndex(x=>x.campaignId===e.target.value))}>{list.map(x=><option value={x.campaignId} key={x.campaignId}>{x.params.title||x.params.eventType}</option>)}</select></label><button onClick={refresh}>Обновить</button></div>
+            <div className='metric-row analytics-metrics'><section><small>Регистрации</small><strong>{stats.length&&stats.every(x=>x.signups!==null)?stats.reduce((n,x)=>n+(x.signups||0),0):'—'}</strong><small>Цель — {c.params.goal} участников</small><div className='progress-track'><span style={{width:Math.min(100,stats.reduce((n,x)=>n+(x.signups||0),0)/Math.max(1,Number(c.params.goal))*100)+'%'}}/></div></section><section><small>Переходы по ссылкам</small><strong>{stats.length?stats.reduce((n,x)=>n+x.clicks,0):'—'}</strong><small>Реально зафиксированные клики</small></section><section><small>Конверсия в регистрацию</small><strong>{stats.length&&stats.every(x=>x.signups!==null)&&stats.reduce((n,x)=>n+x.clicks,0)>0?(100*stats.reduce((n,x)=>n+(x.signups||0),0)/stats.reduce((n,x)=>n+x.clicks,0)).toFixed(1)+'%':'—'}</strong><small>Только для измеримых регистраций</small></section><section><small>Расходы, ₽</small><strong>{c.expenses??'—'}</strong><small>Факт, не запланированный бюджет</small></section></div>
+            <div className='analytics-layout'><div><section className='analytics-chart'><h2>Динамика регистраций</h2><RegistrationChart stats={stats}/><small>Показаны только зарегистрированные факты из тестовой формы.</small></section><section><h2>Эффективность каналов</h2>{!stats.length&&<p>Статистики пока нет. Создайте ссылки в разделе «Материалы».</p>}{stats.map(x=><div className='channel-chart-row' key={x.positionId}><div className='row'><b>{c.recommendations.channels.find(y=>y.id===x.positionId)?.name||x.positionId}</b><small>Переходы — {x.clicks} · Регистрации — {x.signups??'—'}</small></div><div className='progress-track'><span style={{width:(x.clicks/Math.max(1,...stats.map(s=>s.clicks))*100)+'%'}}/></div></div>)}</section></div><div><section className='advice-card'><div className='row'><Sparkles size={20}/><h2>Следующий шаг</h2></div><p>{stats.length?'Посмотрите, какие ссылки приводят аудиторию. Если регистрации неизвестны, проверьте источник данных.':'Подготовьте тексты и индивидуальные ссылки для каналов.'}</p>{btn(7,'К материалам',true)}</section><section><h2>Фактические расходы</h2><label>Сумма, ₽<input key={c.expenses} type='number' min='0' defaultValue={c.expenses??''} onBlur={e=>{if(e.target.value!==''&&Number(e.target.value)>=0)update({expenses:Number(e.target.value)})}}/></label><small>Подтверждённые регистрации доступны только по тестовой ссылке. Внешняя интеграция не подключена.</small></section></div></div>
           </>
         )}
       </main>
