@@ -602,7 +602,7 @@ function App() {
               {c.recommendations.mode === "rules"
                 ? "Режим правил · без ИИ"
                 : c.recommendations.mode === "ai"
-                  ? "ИИ · приоритет каналов"
+                  ? "ИИ · приоритет до 8 каналов"
                   : "Режим неизвестен"}
             </em>
             {btn(1, "Сменить мероприятие")}
@@ -755,7 +755,7 @@ function App() {
                     type="checkbox"
                     aria-label={x.name}
                     checked={c.selectedChannelIds.includes(x.id)}
-                    disabled={!c.selectedChannelIds.includes(x.id)&&c.selectedChannelIds.length>=2}
+                    disabled={!c.selectedChannelIds.includes(x.id)&&(c.selectedChannelIds.length>=2||(x.cost??0)+channels.reduce((sum,ch)=>sum+(ch.cost??0),0)>c.params.budget)}
                     onChange={(e) =>
                       update({
                         selectedChannelIds: e.target.checked
@@ -779,7 +779,7 @@ function App() {
                 </div>
               ))}
             </section>
-            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>Как выбрать каналы</h2></div><p>{c.recommendations.mode==='ai'?'ИИ расставил каналы по приоритету. ':''}Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Материалы продвижения</h2><p>После плана будут доступны письма, посты и индивидуальные ссылки.</p><button disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>К материалам</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
+            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>Как выбрать каналы</h2></div><p>{c.recommendations.mode==='ai'?'ИИ расставил до 8 каналов по приоритету. ':''}Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><p><b>Известная стоимость: {channels.reduce((sum,x)=>sum+(x.cost??0),0)} ₽ из {c.params.budget} ₽</b>. {channels.some(x=>x.cost===undefined||x.cost===null)?'Есть каналы с неизвестной ценой; уточните условия.':''}</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Материалы продвижения</h2><p>После плана будут доступны письма, посты и индивидуальные ссылки.</p><button disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>К материалам</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
 
           </>
         ) : page === 6 ? (

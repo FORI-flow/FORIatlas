@@ -144,6 +144,9 @@ def validate_plan(body):
     ids={label(ch["id"]) for ch in channels}
     chosen=body.get("selectedChannelIds",[])
     require(isinstance(chosen,list) and len(chosen)==len(set(chosen))<=2 and set(chosen)<=ids,"Выберите не более двух каналов")
+    chosen_channels=[ch for ch in channels if ch["id"] in chosen]
+    known_costs=[ch.get("cost") for ch in chosen_channels if ch.get("cost") is not None]
+    require(all(money(cost) for cost in known_costs) and sum(known_costs)<=params["budget"],"Известная стоимость выбранных каналов превышает бюджет")
     require(isinstance(body.get("actions"),list) and len(body["actions"])<=100)
     from importer import iso
     for a in body["actions"]:
@@ -162,7 +165,7 @@ def catalog(kind, owner=None):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.4.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.4.2","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -274,10 +277,10 @@ def recommend(request:Request,response:Response,body:dict):
         if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama") and len(result["channels"])>=2:
             try:
                 from ai_provider import rankChannels
-                entries=result["channels"]
-                ctx={"eventType":body["eventType"],"audience":body["audience"],"channels":[{"type":x.get("type"),"audience":x.get("audience"),"evidence":x.get("evidence")} for x in entries]}
+                entries=result["channels"]; short=entries[:8]
+                ctx={"eventType":body["eventType"],"topic":str(body.get("topic",""))[:300],"audience":body["audience"],"budget":body["budget"],"channels":[{"name":x.get("name"),"type":x.get("type"),"audience":x.get("audience"),"evidence":str(x.get("evidence") or "")[:240],"cost":x.get("cost")} for x in short]}
                 answer=rankChannels(ctx,owner)
-                result["channels"]=[entries[i] for i in answer["order"]]
+                result["channels"]=[short[i] for i in answer["order"]]+entries[len(short):]
                 result["mode"]="ai"
             except Exception:
                 result["warnings"].append("ИИ недоступен или ответ не прошёл проверку. Использованы правила.")
@@ -395,7 +398,7 @@ def materials(request:Request,response:Response,body:dict):
     if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
         try:
             from ai_provider import draftMaterials
-            out=draftMaterials({"eventType":params["eventType"],"audience":params["audience"],"channelType":channel.get("type"),"tone":tone},owner)
+            out=draftMaterials({"eventType":params["eventType"],"title":str(title)[:180],"topic":str(params.get("topic",""))[:300],"audience":params["audience"],"channelType":channel.get("type"),"tone":tone},owner)
             letter,post=out["letter"],out["post"];mode="ai"
         except Exception:pass
     return {"letter":letter+suffix,"post":post+suffix,"mode":mode,"reason":"Шаблон: ИИ не использован" if mode=="rules" else "Черновик модели; проверьте содержание перед отправкой"}

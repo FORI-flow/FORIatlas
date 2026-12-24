@@ -95,6 +95,18 @@ class MVPTests(unittest.TestCase):
         rec=self.a.post("/api/plan",json=params).json()
         self.assertIn("Checked",[x["title"] for x in rec["eventReferences"]])
         self.assertNotIn("Review",[x["title"] for x in rec["eventReferences"]])
+    def test_unique_channels_and_total_budget(self):
+        params={"eventType":"Семинар","title":"Тест","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":100,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-25"]}],"constraints":{"excludedDates":[]},"goal":"50","promotionStart":"2027-01-18"}
+        events=[]
+        for i,url in enumerate(["https://example.org/c1","https://example.org/c1/","https://example.org/c2"]):
+            events.append({"id":str(i),"title":"Test","city":"Долгопрудный","start":"2027-01-21","end":"2027-01-21","audience":"Студенты","review":"false","source":"https://example.org/event/"+str(i),"channels":[{"name":"candidate "+str(i),"url":url,"cost":80}]})
+        rec=mvp.plan(params,events)
+        self.assertEqual(len(rec["channels"]),2)
+        cid=str(uuid.uuid4());ids=[x["id"] for x in rec["channels"]]
+        body=dict(campaignId=cid,params=params,recommendations=rec,selectedDate="2027-01-25",selectedChannelIds=ids,actions=rec["actions"],links={})
+        self.assertEqual(self.a.post("/api/plans",json=body).status_code,400)
+        body["selectedChannelIds"]=ids[:1]
+        self.assertEqual(self.a.post("/api/plans",json=body).status_code,200)
     def test_invalid_and_health(self):
         self.assertTrue(self.a.get("/api/health").json()["ok"])
         self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)

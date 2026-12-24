@@ -2,6 +2,7 @@ import hashlib
 import re
 from datetime import timedelta
 from math import isfinite
+from urllib.parse import urlsplit
 
 from importer import iso, valid_url
 from ranking import rerank
@@ -90,6 +91,17 @@ def plan(body, events):
             if event["start"] <= day <= event["end"]:
                 clashes[day].append(event["id"])
                 sources.add(event["source"])
+    # Do not recommend the same promotion destination twice, even if it appeared in multiple events.
+    unique_channels={}
+    for channel in channels.values():
+        u=urlsplit(channel.get("url") or "")
+        key=("url",u.netloc.casefold(),u.path.rstrip("/") if u.netloc.casefold()!="t.me" else u.path.rstrip("/").casefold()) if u.netloc else ("name"," ".join(channel["name"].casefold().split()))
+        if key not in unique_channels:unique_channels[key]=channel
+        else:
+            current=unique_channels[key]
+            if channel.get("source") and channel.get("source")!=current.get("source"):
+                current.setdefault("additionalSources",[]).append(channel["source"])
+    channels={x["id"]:x for x in unique_channels.values()}
     dates = [
         {
             "date": d,
