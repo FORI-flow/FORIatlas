@@ -25,6 +25,8 @@ class MVPTests(unittest.TestCase):
         body["version"]=response.json()["version"]
         self.assertEqual(self.b.get(f"/api/plans/{cid}").status_code,404)
         self.assertEqual(self.b.get(f"/api/stats?campaignId={cid}").status_code,404)
+        self.assertEqual(self.b.post("/api/advice",json={"campaignId":cid}).status_code,404)
+        a=self.a.post("/api/advice",json={"campaignId":cid}); self.assertEqual(a.status_code,200,a.text); self.assertEqual(a.json()["action"],"materials"); self.assertEqual(a.json()["mode"],"rules")
         links=[]
         for i in ids:
             req=dict(campaignId=cid,positionId=i,registrationUrl="demo")

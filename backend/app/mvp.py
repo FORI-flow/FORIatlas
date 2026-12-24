@@ -192,7 +192,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.5","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.5.1","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -428,6 +428,43 @@ def stats(request:Request,response:Response,campaignId:str):
             signup_days=c.execute("SELECT day,COUNT(*) FROM atlas_registrations WHERE code=? GROUP BY day ORDER BY day",(code,)).fetchall() if target=="demo" else []
             result.append({"positionId":channel,"clicks":sum(x[1] for x in rows),"signups":signups,"signupDays":[{"date":d,"count":n} for d,n in signup_days],"days":[{"date":d,"clicks":n} for d,n in rows]})
     return result
+@app.post("/api/advice")
+def campaign_advice(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    with db() as c:
+        p=campaign(c,owner,body.get("campaignId"))
+        rows=c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=?", (p["campaignId"],)).fetchall()
+        clicks=sum(c.execute("SELECT COUNT(*) FROM atlas_clicks WHERE code=?", (r[0],)).fetchone()[0] for r in rows)
+        signups=sum(c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE code=?", (r[0],)).fetchone()[0] for r in rows) if rows and all(r[2]=="demo" for r in rows) else None
+    ids=p.get("selectedChannelIds",[])
+    materials=p.get("materials",{})
+    goal=int(p["params"].get("goal") or 0)
+    options=[]
+    if not ids: options.append("channels")
+    if ids and not all(materials.get(i,{}).get("post") for i in ids): options.append("materials")
+    if ids and len(rows)<len(ids): options.append("tracking")
+    if ids and signups is None and rows: options.append("verify")
+    if ids and signups is not None and signups<goal: options.append("promote")
+    if ids and signups is not None and signups>=goal: options.append("review")
+    if not options: options.append("review")
+    action=options[0];mode="rules"
+    if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
+        try:
+            from ai_provider import query
+            out=query("campaignAdvice",{"allowedActions":options,"selectedChannels":len(ids),"links":len(rows),"clicks":clicks,"registrations":signups,"goal":goal},owner,reserve=reserve_ai)
+            action=out["action"];mode="ai"
+        except Exception:pass
+    actions={
+       "channels":("Выберите каналы, аудитория которых соответствует мероприятию.",3),
+       "materials":("Подготовьте анонсы и письма для выбранных каналов.",7),
+       "tracking":("Создайте отдельную ссылку для каждого канала, чтобы измерять переходы.",7),
+       "verify":("Проверьте источник регистраций: переходы измеряются, но число заявок неизвестно.",4),
+       "promote":("Цель по регистрациям ещё не достигнута. Проверьте анонсы и сравните результаты каналов.",7),
+       "review":("Проверьте достигнутую цель, фактические расходы и результаты каналов.",4),
+    }
+    message,page=actions[action]
+    return {"mode":mode,"action":action,"message":message,"page":page}
+
 @app.post("/api/materials")
 def materials(request:Request,response:Response,body:dict):
     owner,kind=session(request,response)
