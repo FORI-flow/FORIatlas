@@ -158,12 +158,28 @@ def validate_plan(body):
     require(money(body.get("expenses",0)))
     return body
 def catalog(kind, owner=None, source_mode="sample"):
-    path=ROOT/"tests"/"demo-events.json" if kind=="demo" else pathlib.Path(os.getenv("ATLAS_EVENTS", str(ROOT/"data"/"events.json")))
-    use_sample=kind=="demo" and source_mode=="sample"
-    base=json.loads(path.read_text()) if (use_sample or kind!="demo") and path.exists() else []
-    if owner and not use_sample:
-        with db() as c: base.extend(json.loads(row[0]) for row in c.execute("SELECT payload FROM atlas_catalog WHERE owner=?",(owner,)).fetchall())
+    sample=kind=="demo" and source_mode=="sample"
+    path=ROOT/"tests"/"demo-events.json" if sample else pathlib.Path(os.getenv("ATLAS_EVENTS", str(ROOT/"data"/"events.json")))
+    base=json.loads(path.read_text()) if path.exists() else []
+    if owner and not sample:
+        with db() as c:
+            own=[json.loads(row[0]) for row in c.execute("SELECT payload FROM atlas_catalog WHERE owner=?",(owner,)).fetchall()]
+        seen={x["source"] for x in base}
+        base.extend(x for x in own if x["source"] not in seen)
     return base
+
+@app.get("/api/events")
+def event_directory(request:Request,response:Response):
+    owner,_=session(request,response)
+    items=catalog("demo",owner,"imported")
+    # Only public event facts and whitelisted channel candidates, never contact fields.
+    keys=("id","title","city","start","end","deadline","review","audience","description","source","secondSource","milestones","origin","checkedBy","importKind","imported")
+    out=[]
+    for evt in items:
+        item={k:evt[k] for k in keys if k in evt}
+        item["channels"]=[{k:ch[k] for k in ("name","url","type","evidence","city") if k in ch} for ch in evt.get("channels",[]) if isinstance(ch,dict)]
+        out.append(item)
+    return out
 def reserve_ai(day,owner):
     # Atomic reservations across Render restarts; record counts, not prompt content.
     daily=int(os.getenv("ATLAS_AI_DAILY_LIMIT","50"))
@@ -176,7 +192,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.4.3","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.5","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -219,6 +235,23 @@ def save_draft(request:Request,response:Response,body:dict):
 def get_catalog(request:Request,response:Response):
     owner,_=session(request,response)
     with db() as c:return [json.loads(x[0]) for x in c.execute("SELECT payload FROM atlas_catalog WHERE owner=? ORDER BY source",(owner,)).fetchall()]
+@app.post("/api/catalog/analyze")
+def analyze_catalog(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    from event_analysis import rules
+    try:
+        text=body.get("text")
+        if not isinstance(text,str) or len(text)>4000:raise ValueError("Текст публичного анонса до 4000 символов")
+        baseline=rules(text)
+    except ValueError as exc:raise HTTPException(400,str(exc))
+    result=baseline;mode="rules"
+    if body.get("useAI") is True and body.get("public") is True and os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
+        try:
+            from ai_provider import analyzeAnnouncement
+            result=analyzeAnnouncement(text,owner,reserve=reserve_ai);mode="ai"
+        except Exception:
+            pass
+    return {"mode":mode,"analysis":result,"rules":baseline}
 @app.post("/api/catalog/preview")
 def preview_catalog(request:Request,response:Response,body:dict):
     session(request,response)

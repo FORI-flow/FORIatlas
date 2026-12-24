@@ -21,6 +21,13 @@ def position(name, event_id=None):
     }
 
 
+def audience_overlap(requested,target):
+    requested=requested.casefold()
+    target=target.casefold()
+    if requested==target or requested in re.split(r"[,;]\s*",target):return True
+    categories=(("студент","университет","вуз","аспирант"),("школьник","школьн","учащиеся"),("стартап","предпринимател","бизнес"),("инженер","ит-специалист","разработчик","технологическ"),("инвестор","венчур","фонд"),("исследовател","учён","учен","научн"))
+    return any(any(st in requested for st in group) and any(st in target for st in group) for group in categories)
+
 def plan(body, events):
     available = candidates(body)
     audience = label(body["audience"]).casefold()
@@ -39,7 +46,7 @@ def plan(body, events):
             continue
         if str(event.get("review", "")).lower() not in ("false", "0", "no"):
             continue
-        if audience != target and audience not in re.split(r"[,;]\s*", target):
+        if not audience_overlap(audience,target):
             continue
         references.append(
             {
@@ -55,6 +62,8 @@ def plan(body, events):
                     "dateNotes",
                     "source",
                     "secondSource",
+                    "milestones",
+                    "origin",
                 )
             }
         )
@@ -80,7 +89,7 @@ def plan(body, events):
                 type=details.get("type"),
                 evidence=details.get("evidence"),
                 placement_permission="not_verified",
-                reason="Совпадает аудитория. Разрешение на размещение не подтверждено",
+                reason="Источник связан с мероприятием похожей аудитории. Размещение не подтверждено",
             )
             channels[item["id"]] = item
             sources.add(event["source"])
@@ -88,7 +97,7 @@ def plan(body, events):
         if city and event.get("city", "").casefold() not in (city, "онлайн", ""):
             continue
         for day in available:
-            if event["start"] <= day <= event["end"]:
+            if (event["start"] <= day <= event["end"] and (iso(event["end"])-iso(event["start"])).days<=7) or day in (event["start"],event["end"]) or any(m.get("date")==day and m.get("kind")=="event" for m in event.get("milestones",[])):
                 clashes[day].append(event["id"])
                 sources.add(event["source"])
     # Do not recommend the same promotion destination twice, even if it appeared in multiple events.
@@ -137,6 +146,8 @@ def plan(body, events):
         warnings.append(
             "Внешние страницы и соцсети — кандидаты. Согласуйте размещение с владельцами."
         )
+    if any((iso(ref["end"])-iso(ref["start"])).days>7 for ref in references):
+        warnings.append("Длительные программы отмечены по ключевым датам; расписание отдельных встреч неизвестно.")
     if any(clashes.values()):
         warnings.append(
             "Возможное пересечение по дням и аудитории, часы событий неизвестны"

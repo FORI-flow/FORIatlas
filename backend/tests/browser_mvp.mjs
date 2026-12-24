@@ -4,7 +4,7 @@ import fs from 'node:fs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const base=process.env.TEST_BASE||'http://127.0.0.1:18126';
-const browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-first-run']});
+const browser=await chromium.launch({...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{channel:'chrome'}),headless:true,args:['--no-first-run','--no-sandbox']});
 const context=await browser.newContext({viewport:{width:1440,height:900},userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36"});
 const page=await context.newPage();page.setDefaultTimeout(25000);
 const errors=[];const modes=[];const mobileChecks=[];const started=Date.now();page.on('pageerror',e=>errors.push(e.message));
@@ -14,6 +14,14 @@ const mobileCheck=async name=>{await page.evaluate(()=>window.scrollTo(0,0));awa
 const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
 try{
  await page.goto(base);await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
+ await ready();const directory=await (await context.request.get(base+'/api/events')).json();assert.equal(directory.length,15);assert.equal(directory.filter(e=>e.review==='true').length,4);
+ assert.ok(await page.locator('.mini-calendar .calendar-dots i').count()>0);
+ await b('Календарь').click();await page.getByRole('heading',{name:'Календарь',exact:true}).waitFor();await ready();
+ assert.ok(await page.locator('.full-calendar .calendar-chip').count()>0);await shot('00-calendar');await mobileCheck('calendar');
+ await page.getByRole('button',{name:/2027-01-26, событий:/}).click();assert.ok(await page.getByText('Требуется ручная сверка. Не используется в подборе.').count()>0);
+ await b('Каналы продвижения').click();await page.getByRole('heading',{name:'Каналы привлечения'}).waitFor();assert.ok(await page.locator('.directory-channel').count()>0);await shot('00-channels-directory');
+ await b('Обзор').click();
+
  await b('Создать мероприятие').click();await b('Заполнить пример').click();await ready();await shot('02-create');await mobileCheck('create');
  await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await shot('03-dates');await mobileCheck('dates');
  await b('Утвердить дату').click();await page.getByRole('heading',{name:'Где найти вашу аудиторию?'}).waitFor();await ready();
@@ -46,7 +54,7 @@ try{
  await page.getByLabel('Ссылка на публичный пост').fill('https://t.me/atlas_demo_test/123');
  await page.getByLabel('Текст анонса').fill('Демо · проверка конкурирующего события\n25 января 2027, 18:00\nСобытие для теста');
  await b('Разобрать анонс').click();await page.getByRole('heading',{name:'Проверьте карточку'}).waitFor();await ready();
- assert.equal(await page.getByLabel('Дата',{exact:true}).inputValue(),'2027-01-25');
+ assert.equal(await page.getByLabel('Дата',{exact:true}).inputValue(),'2027-01-25');await b('ИИ: разобрать сроки').click();await page.getByRole('heading',{name:'Анализ сроков'}).waitFor();await ready();
  await page.getByLabel('Город / Онлайн').fill('Долгопрудный');await page.getByLabel('Аудитория',{exact:true}).fill('Студенты');
  await page.getByRole('checkbox',{name:/Проверил дату/}).check();
  await shot('11-import-preview');await b('Добавить в базу').click();await page.getByText('Событие добавлено. Учтётся в новых рекомендациях.').waitFor();await ready();await shot('12-import-saved');
@@ -61,7 +69,7 @@ try{
  const importedPlans=await (await context.request.get(base+'/api/plans')).json();
  const importedPlan=importedPlans.find(x=>x.recommendations.sourceMode==='imported');
  assert.ok(importedPlan);assert.ok(importedPlan.recommendations.eventReferences.length>0);
- assert.ok(importedPlan.recommendations.eventReferences.every(x=>x.id.startsWith('tg-')||x.id.startsWith('csv-')));
+ assert.ok(importedPlan.recommendations.eventReferences.every(x=>x.id.startsWith('tg-')||x.id.startsWith('csv-')||x.origin==='team'));assert.ok(importedPlan.recommendations.eventReferences.some(x=>x.origin==='team'));
  assert.ok(importedPlan.recommendations.eventReferences.every(x=>!x.title.includes('на проверке')));
  await shot('14-imported-only');
 

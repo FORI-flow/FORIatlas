@@ -10,6 +10,7 @@ class MVPTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.over=patch.object(mvp,"SQLITE",Path(self.temp.name)/"atlas.sqlite")
         self.over.start();self.addCleanup(self.over.stop)
+        data=patch.dict(os.environ,{"ATLAS_EVENTS":str(Path(self.temp.name)/"empty.json")});data.start();self.addCleanup(data.stop)
         self.a=TestClient(mvp.app);self.b=TestClient(mvp.app)
         self.a.get("/api/session");self.b.get("/api/session")
     def test_scenario(self):
@@ -123,6 +124,21 @@ class MVPTests(unittest.TestCase):
                 rows=dict(c.execute("SELECT owner,count FROM atlas_ai_usage WHERE day=?",(day,)).fetchall())
             self.assertEqual(rows,{"__total__":2,"a":1,"b":1})
             mvp.reserve_ai("2026-12-25","a")
+    def test_curated_team_catalog_and_review_filter(self):
+        path=Path(__file__).resolve().parents[1]/"data"/"events.json"
+        with patch.dict(os.environ,{"ATLAS_EVENTS":str(path)}):
+            events=self.a.get("/api/events").json()
+            self.assertEqual(len(events),15);self.assertEqual(sum(x["review"]=="true" for x in events),4)
+            self.assertTrue(all("contact" not in x and "organizer" not in x for x in events))
+            params={"eventType":"Семинар","title":"Тест","topic":"Предпринимательство","audience":"Студенты","city":"Москва","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-21","2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50","sourceMode":"imported"}
+            rec=self.a.post("/api/plan",json=params).json()
+            self.assertGreater(len(rec["eventReferences"]),0)
+            flagged={x["id"] for x in events if x["review"]=="true"}
+            self.assertFalse(any(x["id"] in flagged or x["id"].startswith("demo-") for x in rec["eventReferences"]))
+            self.assertTrue(any(x["origin"]=="team" for x in rec["eventReferences"]))
+    def test_analysis_endpoint(self):
+        r=self.a.post("/api/catalog/analyze",json={"text":"Событие 18.02.2027, регистрация обязательна.","useAI":False})
+        self.assertEqual(r.status_code,200);self.assertEqual(r.json()["mode"],"rules");self.assertIsNone(r.json()["analysis"]["registration_deadline"]);self.assertEqual(r.json()["analysis"]["event_start"],"2027-02-18")
     def test_invalid_and_health(self):
         self.assertTrue(self.a.get("/api/health").json()["ok"])
         self.assertEqual(self.a.post("/api/plan",json={"budget":-1}).status_code,400)

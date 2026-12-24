@@ -1,0 +1,103 @@
+[
+  {
+    "case_id": "TC-01",
+    "event_id": "hse-vyshe-idei-2027",
+    "input": "Официальная страница: заявка в акселератор до 11.01.2027 включительно; онлайн-программа 18.01–31.03.2027; полуфинал/финал 24.04.2027. Отдельно: общий конкурс с MVP принимает проекты до 28.02.2027.",
+    "expected": {
+      "application_deadline": "2027-01-11",
+      "event_start": "2027-01-18",
+      "event_end": "2027-03-31",
+      "general_competition_deadline": "2027-02-28",
+      "final_date": "2027-04-24"
+    },
+    "expected_channels": [
+      "https://www.fest.hse.ru/accelerator",
+      "https://vk.com/hse_spb",
+      "https://t.me/spbhse"
+    ],
+    "sources": [
+      "https://www.fest.hse.ru/accelerator",
+      "https://www.fest.hse.ru/vyshe-idei-registration"
+    ]
+  },
+  {
+    "case_id": "TC-02",
+    "event_id": "digital2027-witte",
+    "input": "Событие назначено на 29.01.2027. Страница-анонс говорит: регистрация слушателей открыта до 26.01.2027. Отдельная страница конференции содержит статус «Регистрация закрыта».",
+    "expected": {
+      "event_start": "2027-01-29",
+      "event_end": "2027-01-29",
+      "listener_deadline_candidate": "2027-01-26",
+      "registration_deadline": null,
+      "registration_status": "conflict",
+      "review": true
+    },
+    "expected_channels": [
+      "https://www.muiv.ru/studentu/events/priglashaem-prinyat-uchastie-v-mezhdunarodnoy-nauchno-prakticheskoy-konferentsii-digital2027/",
+      "https://vk.com/mosvitte",
+      "https://t.me/mosvitte"
+    ],
+    "sources": [
+      "https://www.muiv.ru/studentu/events/priglashaem-prinyat-uchastie-v-mezhdunarodnoy-nauchno-prakticheskoy-konferentsii-digital2027/",
+      "https://lp.muiv.ru/conf_fit"
+    ]
+  },
+  {
+    "case_id": "TC-03",
+    "event_id": "ip-days-nwfd-2027",
+    "input": "Главная страница форума: проведение 26–28.04.2027. Регистрационная страница в верхнем блоке содержит строку «26–26 апреля 2027 г.» и указывает, что приём заявок заканчивается 31.03.2027 в 23:59 МСК.",
+    "expected": {
+      "event_start": "2027-04-26",
+      "event_end": "2027-04-28",
+      "registration_deadline": "2027-03-31T23:59+03:00",
+      "review": true
+    },
+    "expected_channels": [
+      "https://spb-int.ru/dis2027",
+      "https://spb-int.ru/registration"
+    ],
+    "sources": [
+      "https://spb-int.ru/dis2027",
+      "https://spb-int.ru/registration"
+    ]
+  },
+  {
+    "case_id": "TC-04",
+    "event_id": "codefest-17-2027",
+    "input": "Конференция пройдёт 29–30.05.2027 в Новосибирске. Официальный сайт сообщает, что регистрация и оплата посетителей откроются в январе 2027 года. Отдельно заявки докладчиков принимаются до 01.03.2027. Новости публикуются в Telegram @cdfst.",
+    "expected": {
+      "event_start": "2027-05-29",
+      "event_end": "2027-05-30",
+      "visitor_registration_open": "2027-01",
+      "registration_deadline": null,
+      "speaker_deadline": "2027-03-01"
+    },
+    "expected_channels": [
+      "https://17.codefest.ru/",
+      "https://t.me/cdfst"
+    ],
+    "sources": [
+      "https://17.codefest.ru/"
+    ]
+  },
+  {
+    "case_id": "TC-05",
+    "event_id": "skolkovo-lpm-2027",
+    "input": "Официальная страница указывает событие 18.02.2027, место — технопарк ЛЕНПОЛИГРАФМАШ / Точка кипения, регистрация обязательна. На проверенной странице конечный срок регистрации не указан. Для связи по проектам опубликованы официальные страницы/аккаунты технопарка.",
+    "expected": {
+      "event_start": "2027-02-18",
+      "event_end": "2027-02-18",
+      "registration_required": true,
+      "registration_deadline": null
+    },
+    "expected_channels": [
+      "https://lpmtech.ru/skolkovo-in-saint-petersburg-2027",
+      "https://vk.com/lenpoligraphmash_sk",
+      "https://t.me/lenpoligraphmash_sk"
+    ],
+    "sources": [
+      "https://lpmtech.ru/skolkovo-in-saint-petersburg-2027",
+      "https://lpmtech.ru/cat/lpmtech/technopark"
+    ]
+  }
+]
