@@ -151,6 +151,7 @@ def get_stats(c,p,start=None,end=None):
     if start:parse_date(start)
     if end:parse_date(end)
     if start and end and start>end:fail("Проверьте период")
+    signup_days={}
     for x in p["placements"]:
         links=c.execute("SELECT l.code,l.target FROM atlas_placement_links m JOIN atlas_links l ON l.code=m.code WHERE m.campaign=? AND m.placement=? ORDER BY m.revision",(p["campaignId"],x["id"])).fetchall()
         clicks={}; signs={}; known=bool(links) and all(t=="demo" for _,t in links)
@@ -160,6 +161,7 @@ def get_stats(c,p,start=None,end=None):
             if known:
                 for d,n in c.execute("SELECT day,COUNT(*) FROM atlas_registrations WHERE code=? GROUP BY day",(code,)).fetchall():
                     if (not start or d>=start) and (not end or d<=end):signs[d]=signs.get(d,0)+n
+        for d,v in signs.items():signup_days[d]=signup_days.get(d,0)+v
         n=sum(clicks.values()); signups=sum(signs.values()) if known else None
         out.append({"placementId":x["id"],"channelId":x["channelId"],"channel":cmap[x["channelId"]]["name"],"type":cmap[x["channelId"]]["type"],"date":x["date"],"status":x["status"],"confirmed":x["status"]=="published" and bool(x["proof"]),"clicks":n,"signups":signups,"conversion":round(signups/n*100,1) if signups is not None and n else None,"days":[{"date":d,"clicks":v} for d,v in sorted(clicks.items())],"registrationSource":"Тестовая форма Atlas" if known else "Нет данных о регистрациях","linkVersions":len(links)})
     total=sum(x["clicks"] for x in out); days={}
@@ -167,7 +169,7 @@ def get_stats(c,p,start=None,end=None):
         x["share"]=round(x["clicks"]/total*100,1) if total else None
         for d in x["days"]:days[d["date"]]=days.get(d["date"],0)+d["clicks"]
     full=bool(out) and all(x["signups"] is not None for x in out)
-    return {"rows":out,"clicks":total,"signups":sum(x["signups"] for x in out) if full else None,"knownPlacements":sum(x["signups"] is not None for x in out),"placements":len(out),"confirmed":sum(x["confirmed"] for x in out),"days":[{"date":d,"clicks":v} for d,v in sorted(days.items())],"timezone":"Europe/Moscow"}
+    return {"rows":out,"signupDays":[{"date":d,"clicks":v} for d,v in sorted(signup_days.items())] if full else None,"clicks":total,"signups":sum(x["signups"] for x in out) if full else None,"knownPlacements":sum(x["signups"] is not None for x in out),"placements":len(out),"confirmed":sum(x["confirmed"] for x in out),"days":[{"date":d,"clicks":v} for d,v in sorted(days.items())],"timezone":"Europe/Moscow"}
 
 def register_routes(app,db,session,campaign,utc,reserve_ai):
     def owned(c,owner,cid):
@@ -299,12 +301,13 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
             if x is None:return ""
             if isinstance(x,str) and x.startswith(("=","+","-","@","\t","\r")):return "'"+x
             return x
-        ordering = (lambda x: x["channel"].casefold()) if sort=="name" else (lambda x:x["date"]) if sort=="date" else (lambda x:-x["clicks"])
+        metric="signups" if sort=="signups" else "clicks"
+        ordering = (lambda x: x["channel"].casefold()) if sort=="name" else (lambda x:x["date"]) if sort=="date" else (lambda x:-(x[metric] or 0))
         ordered=sorted(out["rows"],key=ordering)
         groups=list(dict.fromkeys(x["channelId"] for x in ordered))
-        if sort=="clicks":
-            groups.sort(key=lambda cid:-sum(x["clicks"] for x in ordered if x["channelId"]==cid))
-        for x in (r for cid in groups for r in sorted((v for v in ordered if v["channelId"]==cid),key=(lambda v:v["date"]) if sort=="date" else (lambda v:-v["clicks"]))):w.writerow([cell(x[k]) for k in ("channel","placementId","date","status","clicks","share","signups","conversion","registrationSource")])
+        if sort in ("clicks","signups"):
+            groups.sort(key=lambda cid:-sum((x[metric] or 0) for x in ordered if x["channelId"]==cid))
+        for x in (r for cid in groups for r in sorted((v for v in ordered if v["channelId"]==cid),key=(lambda v:v["date"]) if sort=="date" else (lambda v:-(v[metric] or 0)))):w.writerow([cell(x[k]) for k in ("channel","placementId","date","status","clicks","share","signups","conversion","registrationSource")])
         return Response("\ufeff"+stream.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=campaign-results.csv"})
 
 def material_review(p,body,owner,reserve):
@@ -333,36 +336,41 @@ def campaign_summary_advice(p,stats,body,owner,reserve):
     grouped={}
     for row in rows:
         grouped.setdefault(row["channelId"],[]).append(row)
-    totals={key:sum(r["clicks"] for r in group) for key,group in grouped.items()}
+    metric="signups" if body.get("metric")=="signups" and stats["signups"] is not None else "clicks"
+    totals={key:sum(r[metric] for r in group) for key,group in grouped.items()}
     ranked=sorted(totals,key=totals.get,reverse=True)
     options=["review"] if stats["clicks"] else []
     if any(x["status"] in ("sent","published") and not x["confirmed"] and x["type"]!="email" for x in rows):options.insert(0,"verify")
     if stats["clicks"]==0:options.insert(0,"promote")
     if stats["signups"] is None:options.insert(0,"tracking")
-    if stats["clicks"] and any(not x["clicks"] and x["status"] in ("draft","ready") for x in rows):
+    if any(not x["clicks"] and x["status"] in ("draft","ready") for x in rows):
         options.append("check")
     mode="rules";action=options[0]
     if body.get("useAI") is True:
         try:
             from ai_provider import query
             # IDs and metrics only; no channel names, contacts or URLs.
-            metrics=[{"index":i,"clicks":totals[key],"posts":len(grouped[key]),
+            metrics=[{"index":i,"clicks":sum(r["clicks"] for r in grouped[key]),"selectedValue":totals[key],"posts":len(grouped[key]),
                       "published":sum(r["status"]=="published" for r in grouped[key]), "pending":sum(not r["clicks"] and r["status"] in ("draft","ready") for r in grouped[key])}
                      for i,key in enumerate(ranked)]
-            ans=query("campaignAdvice",{"allowedActions":options,"placements":metrics,
+            ans=query("campaignAdvice",{"allowedActions":options,"placements":metrics,"metric":metric,"previous":stats.get("previous"),
                       "clicks":stats["clicks"],"registrations":stats["signups"]},owner,reserve=reserve)
             if ans.get("action") not in options:raise ValueError("invalid action")
             mode="ai";action=ans["action"]
         except Exception:pass
-    total=stats["clicks"]
-    msg="Переходов пока нет. "
+    total=stats[metric]
+    unit="регистраций" if metric=="signups" else "переходов"
+    msg="Регистраций пока нет. " if metric=="signups" else "Переходов пока нет. "
     if total:
         best=ranked[0]
         if list(totals.values()).count(totals[best])>1:
-            msg=f'Несколько каналов набрали по {totals[best]} из {total} переходов. '
+            msg=f'Несколько каналов набрали по {totals[best]} из {total} {unit}. '
         else:
-            msg=f'{grouped[best][0]["channel"]} — {totals[best]} из {total} переходов. '
+            msg=f'{grouped[best][0]["channel"]} — {totals[best]} из {total} {unit}. '
         msg+=("Мало данных для выбора лучшего канала. " if total<30 else "Доля переходов не показывает отдачу от продвижения. ")
+    if stats.get("previous") is not None:
+        prev=stats["previous"][metric]
+        msg+=f"За предыдущий период — {prev}, изменение {total-prev:+d}. Причину по счётчикам определить нельзя. "
     if len(set(map(len,grouped.values())))>1:
         msg+="Число размещений различается. "
     if stats["signups"] is None:
@@ -375,10 +383,12 @@ def campaign_summary_advice(p,stats,body,owner,reserve):
     elif action=="verify":
         target=next(x for x in rows if x["status"] in ("sent","published") and not x["confirmed"] and x["type"]!="email")
         msg+=f'Уточните факт публикации в канале «{target["channel"]}».'
-    elif pending and (action!="review" or mode=="rules" or total<30):
+    elif pending and (action=="check" or mode=="rules"):
         target=pending
         msg+=f'Проверьте, вышло ли размещение «{target["channel"]}» от {target["date"]}.'
-    elif not total:
+    elif metric=="signups" and not total and stats["clicks"]:
+        msg+="Проверьте путь от анонса до подтверждения регистрации."
+    elif not stats["clicks"]:
         msg+="Проверьте, что в публикации стоит ссылка Atlas."
     else:
         msg+="Протестируйте напоминание с отдельной ссылкой и сравните первые сутки обоих постов."

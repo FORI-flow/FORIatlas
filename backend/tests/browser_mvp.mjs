@@ -20,7 +20,12 @@ try{
  assert.ok(await page.locator('.full-calendar .calendar-chip').count()>0);await shot('00-calendar');await mobileCheck('calendar');
  await page.getByRole('button',{name:/2027-01-26, событий:/}).click();assert.ok(await page.getByText('Требуется ручная сверка. Не используется в подборе.').count()>0);
  await b('Справочник каналов').click();await page.getByRole('heading',{name:'Каналы привлечения'}).waitFor();assert.ok(await page.locator('.directory-channel').count()>0);await shot('00-channels-directory');
- await b('Отчёты событий').click();await page.getByText('Демо-данные · пример интерфейса').waitFor();await page.getByRole('img',{name:/Динамика подтверждённых регистраций: 34/}).waitFor();await shot('00-analytics-example');await mobileCheck('analytics-example');await b('По неделям').click();await b('По дням').click();await b('Планирование').click();
+ await b('Отчёты событий').click();await page.getByText('Демо-данные · пример интерфейса').waitFor();await page.getByRole('img',{name:/Динамика подтверждённых регистраций: 34/}).waitFor();await page.getByLabel('Период графика').selectOption('week');
+ assert.match(await page.locator('.report-numbers').innerText(),/23/);
+ const file=page.waitForEvent('download');await b("Экспорт отчёта").click();
+ const csv=fs.readFileSync(await(await file).path(),"utf8")
+ assert.ok(csv.includes('2027-01-18')&&csv.includes('Нет данных'))
+ await page.getByLabel('Период графика').selectOption('all');await shot('00-analytics-example');await mobileCheck('analytics-example');await b('По неделям').click();await b('По дням').click();await b('Планирование').click();
 
  await b('Создать мероприятие').click();await b('Заполнить пример').click();await ready();await shot('02-create');await mobileCheck('create');
  await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await shot('03-dates');await mobileCheck('dates');
@@ -28,7 +33,15 @@ try{
  const channels=page.locator('input[type=checkbox]');assert.equal(await channels.count(),3);
  await channels.nth(0).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===1);await channels.nth(1).click();await ready();await page.waitForFunction(()=>document.querySelectorAll("input:checked").length===2);assert.equal(await page.locator('input:checked').count(),2);await shot('04-channels');await mobileCheck('channels');
  await b('Сформировать план').click();await page.getByRole('heading',{name:'Ваш план готов'}).waitFor();await ready();
- assert.equal(await page.getByLabel('Действие',{exact:true}).count(),11);await shot('05-plan');await mobileCheck('plan');
+ assert.equal(await page.getByLabel('Действие',{exact:true}).count(),11);await b("Добавить действие").click()
+ await page.getByLabel("Действие",{exact:true}).last().fill("Тестовая задача")
+ assert.equal(await page.getByLabel("Действие",{exact:true}).count(),12)
+ await page.getByLabel("Удалить задачу").last().click()
+ await page.locator(".plan-list input[type=checkbox]").first().check()
+ await b("Сохранить план").click();await ready()
+ const savedPlan=(await (await context.request.get(base+"/api/plans")).json())[0]
+ assert.equal(savedPlan.actions.length,11);assert.ok(savedPlan.actions[0].done)
+ await shot('05-plan');await mobileCheck('plan');
  await b('Подготовить материалы').click();await page.getByRole('heading',{name:'Материалы для продвижения'}).waitFor();await ready();
  await b('Подготовить черновики').click();await page.getByText(/Шаблон: ИИ не использован|Черновик модели; проверьте содержание перед отправкой/).waitFor();await ready();
  let plans=await (await context.request.get(base+'/api/plans')).json();let plan=plans[0];assert.equal(Object.keys(plan.links).length,1);assert.ok(Object.values(plan.materials)[0].letter.includes('Пицца-питч МФТИ'));modes.push(Object.values(plan.materials)[0].mode);await shot('06-materials');
@@ -41,15 +54,22 @@ try{
    if(i===0){await reg.getByRole('button',{name:'Подтвердить регистрацию'}).click();await reg.getByText('Регистрация подтверждена').waitFor();}
    await reg.close();
  }
- await b('К результатам').click();await page.getByRole('heading',{name:'Аналитика'}).first().waitFor();await ready();await b('Получить совет ИИ').click();await ready();await page.getByText(/Рекомендация, не гарантированный результат/).waitFor();await shot('07-results');await mobileCheck('analytics');
+ await b('К результатам').click();await page.getByRole('heading',{name:'Отчёты событий'}).first().waitFor();await ready();await b('Получить совет ИИ').click();await ready();await page.getByText(/Рекомендация, не гарантированный результат/).waitFor();await page.getByLabel("Период графика").selectOption("week");await b("Получить совет ИИ").click();await ready();await page.getByText(/За 7 дн. 5 перех./).waitFor();await shot('07-results');
+ await page.getByLabel("Период графика").selectOption("all")
+ const cost=page.getByLabel("Фактические расходы, ₽")
+ await cost.fill("750");await cost.blur();await ready()
+ await page.getByText("750.00 ₽ за регистрацию").waitFor()
+ await b("Обновить").click();await ready()
+ await page.getByText("750.00 ₽ за регистрацию").waitFor()
+ await mobileCheck('analytics');
  const stats=await (await context.request.get(base+'/api/stats?campaignId='+plan.campaignId)).json();
  assert.equal(stats.reduce((a,x)=>a+x.clicks,0),5);assert.equal(stats.reduce((a,x)=>a+x.signups,0),1);
  await page.reload();await b('Планирование').waitFor();await b('Планирование').click();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
  await page.setViewportSize({width:390,height:844});await shot('08-mobile');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
  await page.setViewportSize({width:1440,height:900});
- await b('Планирование').click();await page.getByRole('heading',{name:'Рабочее пространство'}).waitFor();await shot('09-overview-active');
- await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await shot('10-event-cards');await mobileCheck('events');
+ await b('Планирование').click();await page.getByRole('heading',{name:'Планирование'}).waitFor();await shot('09-overview-active');
+ await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await page.locator('.event-record summary').first().click();await b("Получить совет ИИ").click();await ready();await page.getByText(/Ближайшая задача|Пропущен срок/).waitFor();await shot('10-event-cards');await mobileCheck('events');
  await b('Календарь').click();await b('Импорт анонсов').click();await page.getByRole('heading',{name:'Импорт анонсов'}).waitFor();await ready();
  await page.getByLabel('Ссылка на публичный пост').fill('https://t.me/atlas_demo_test/123');
  await page.getByLabel('Текст анонса').fill('Демо · проверка конкурирующего события\n25 января 2027, 18:00\nСобытие для теста');

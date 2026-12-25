@@ -1,8 +1,8 @@
-# FORIatlas · аналитика продвижения · v0.6.4
+# FORIatlas · аналитика продвижения · v0.6.5
 
 [Публичное демо](https://foriatlas.onrender.com) — после проверки развёртывания. Рабочая ветка: `forik/mvp-v0.3`.
 
-Исходник forik/mvp-v0.3, d93a408f396e27de7e7ce0f3fdf9b4f1b8fe3e74. Ветка forik/atlas-workspace продолжает forik/atlas-insights (4321407).
+Исходник forik/mvp-v0.3, d93a408f396e27de7e7ce0f3fdf9b4f1b8fe3e74. Ветка forik/atlas-unified продолжает forik/atlas-workspace (f46eb4b).
 
 ## Запуск в macOS или Linux
 
@@ -29,7 +29,7 @@ npm install --prefix .local/check playwright
 export PLAYWRIGHT_MODULE="$PWD/.local/check/node_modules/playwright"
 export TEST_BASE=http://127.0.0.1:18127
 node backend/tests/trend.mjs
-for test in campaign archive mvp quick_demo insights; do node backend/tests/browser_$test.mjs || exit 1; done
+for test in campaign archive mvp quick_demo insights tools; do node backend/tests/browser_$test.mjs || exit 1; done
 ```
 
 ## Архив инструкций предыдущих версий

@@ -176,3 +176,29 @@ class CampaignTests(unittest.TestCase):
         for flag in [True,False]:
             self.a.post("/api/archive",json={"campaignId":cid,"archived":flag})
         self.assertEqual(self.a.get(base).json()["clicks"],7)
+
+    def test_daily_registrations_filtered(self):
+        p=self.save(sample())
+        code=p["placements"][0]["code"]
+        url="/api/campaigns/"+p["campaignId"]+"/results"
+        for _ in range(2):
+            self.b.post("/api/register",json={"code":code,"submissionId":"same-form"})
+        self.assertEqual(self.a.get(url).json()["signupDays"],[{"date":w.moscow_day(),"clicks":1}])
+        self.assertEqual(self.a.get(url+"?end=2001-01-01").json()["signupDays"],[])
+
+    def test_shortlist_validated_rank_and_fallback(self):
+        events=self.a.get("/api/events").json()
+        keys=list(dict.fromkeys(ch.get("url") or ch["name"] for e in events if e["review"]=="false" for ch in e["channels"]))[:2]
+        data={"keys":keys,"audience":"Студенты"}
+        url="/api/directory/shortlist"
+        with patch.object(ai_provider,"rankChannels",side_effect=ValueError("offline")):
+            result=self.a.post(url,json=data).json()
+            self.assertEqual(result["mode"],"rules")
+            self.assertCountEqual(result["keys"],keys)
+        with patch.object(ai_provider,"rankChannels",return_value={"order":[1,0]}) as model:
+            out=self.a.post(url,json=data).json()
+            self.assertEqual(out["mode"],"ai")
+            self.assertEqual(out["keys"],list(reversed(result["keys"])))
+            self.assertNotIn("https://",str(model.call_args.args[0]))
+        self.assertEqual(self.a.post(url,json={**data,"keys":["unknown"]}).status_code,400)
+        self.assertEqual(self.a.post(url,json={**data,"audience":"test@example.com"}).status_code,400)

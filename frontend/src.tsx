@@ -1,3 +1,4 @@
+import {DirectoryChannels,Events,type Candidate} from "./Tools";
 import { useState, useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -14,6 +15,7 @@ import {
 import "@fontsource-variable/inter";
 import "./style.css";
 import "./workspace.css";
+import "./tools.css";
 import CampaignWorkspace from "./campaigns";
 declare const __DEMO__: boolean;
 const demo = __DEMO__,
@@ -74,7 +76,7 @@ type Result = {
   }[];
 };
 type Slot = { date: string; start: string; end: string };
-type Campaign = {
+export type Campaign = {
   campaignId: string;
   params: ReturnType<typeof parameters>;
   recommendations: Result;
@@ -271,7 +273,7 @@ function Calendar({
     </section>
   );
 }
-type DirectoryEvent={id:string;title:string;start:string;end:string;deadline?:string|null;city:string;audience:string;source:string;description?:string;review?:string;origin?:string;importKind?:string;milestones?:{date:string;label:string;kind:string}[];channels?:{name:string;url?:string;type?:string;city?:string;evidence?:string}[]};
+export type DirectoryEvent={id:string;title:string;start:string;end:string;deadline?:string|null;city:string;audience:string;source:string;description?:string;review?:string;origin?:string;importKind?:string;milestones?:{date:string;label:string;kind:string}[];channels?:{name:string;url?:string;type?:string;city?:string;evidence?:string}[]};
 type CalendarEntry={id:string;date:string;title:string;kind:"own"|"event"|"deadline";review:boolean;city?:string;source?:string;campaignIndex?:number;event?:DirectoryEvent;detail?:string};
 const shortDate=(s:string)=>new Date(s+"T12:00Z").toLocaleDateString("ru",{day:"numeric",month:"short",timeZone:"UTC"});
 const todayISO=()=>new Date().toISOString().slice(0,10);
@@ -322,12 +324,6 @@ function CalendarBoard({date,entries,onDate,onCampaign,mini=false,openCalendar}:
  </div>;
 }
 const channelTypeLabels:Record<string,string>={official_event_site:"Официальный сайт",official_social:"Соцсеть",official_organizer_news:"Новости организатора",official_registration_platform:"Регистрационная площадка",press_media_section:"Медиа",telegram:"Telegram",community:"Сообщество",online:"Онлайн"};
-function DirectoryChannels({events,onCreate}:{events:DirectoryEvent[];onCreate:()=>void}){
- const [query,setQuery]=useState("");const [showAll,setShowAll]=useState(false);
- const items=Array.from(new Map(events.filter(e=>e.review==="false").flatMap(e=>(e.channels||[]).map(ch=>[ch.url||ch.name,{...ch,event:e}] as const))).values());
- const visible=items.filter(ch=>(ch.name+" "+(ch.city||"")+" "+ch.event.audience).toLowerCase().includes(query.toLowerCase()));
- return <><div className="metric-row"><section><small>Каналов-кандидатов</small><strong>{items.length}</strong><small>Открытые источники</small></section><section><small>Общий охват аудитории</small><strong>—</strong><small>Охват не подключён</small></section><section><small>Переходы на регистрацию</small><strong>—</strong><small>Создайте кампанию для измерения</small></section></div><div className="channels-layout"><section><h2>Каналы привлечения</h2><input placeholder="Поиск по названию, городу или аудитории" value={query} onChange={e=>{setQuery(e.target.value);setShowAll(false)}}/>{visible.slice(0,showAll?visible.length:8).map(ch=><div className="line directory-channel" key={ch.url||ch.name}><span className="channel-avatar"><Radio size={20}/></span><div><b>{ch.name}</b><small>{channelTypeLabels[ch.type||""]||"Канал"} · {ch.city||ch.event.city}</small><small>Связь: {ch.event.title}</small>{ch.url&&<a href={ch.url} target="_blank" rel="noreferrer">Источник <ArrowUpRight size={12}/></a>}</div></div>)}{!visible.length&&<p>По вашему запросу ничего не найдено.</p>}{visible.length>8&&<button className='text-button' onClick={()=>setShowAll(!showAll)}>{showAll?'Свернуть список':'Показать ещё '+(visible.length-8)+' каналов'}</button>}</section><div className="channels-side"><section className="advice-card"><div className="row"><Sparkles size={20}/><h2>Совет ИИ</h2></div><p>Создайте своё мероприятие, задайте аудиторию и бюджет. Atlas сравнит релевантные источники, а условия размещения уточните у владельцев.</p><button className="primary" onClick={onCreate}>Создать мероприятие</button></section><section><h2>Шаблоны анонсов</h2><div className="template-row"><span>Пост для Telegram</span><button className="text-button" onClick={onCreate}>Подготовить</button></div><div className="template-row"><span>Email-приглашение</span><button className="text-button" onClick={onCreate}>Подготовить</button></div><small>Сначала создайте кампанию, чтобы ИИ мог использовать её данные.</small></section></div></div></>;
-}
 function buildActions(c:Campaign,channels:Channel[]):Action[]{
   const start=c.recommendations.promotionStart||new Date().toISOString().slice(0,10);
   const event=c.selectedDate;
@@ -347,15 +343,12 @@ function ChannelMap({channels,selected,onSelect}:{channels:Channel[];selected:st
 type ImportDraft = {title:string;date:string;time:string;city:string;audience:string;source:string;warnings:string[];mode:string};
 type ImportedEvent={id:string;title:string;start:string;city:string;audience:string;source:string;review?:string;importKind?:string};
 type CsvPreview={valid:number;rejected:number;pending:number;rows:{row:number;id?:string;accepted:boolean;errors:string[]}[];cards:{title:string;city:string;audience:string;start:string;end:string;source:string;review:string;deadline:string|null}[]};
-function EventArt({title=''}:{title?:string}){
- const pizza=title.toLowerCase().includes('пицца');
- return <div className={'event-art '+(pizza?'pizza-art':'general-art')} aria-hidden='true'><span className='art-orbit orbit-a'/><span className='art-orbit orbit-b'/>{pizza?<svg className='pizza-illustration' viewBox='0 0 220 180' aria-hidden='true'><defs><linearGradient id='crust' x1='0' x2='1'><stop offset='0' stopColor='#e39a48'/><stop offset='1' stopColor='#cd7329'/></linearGradient><linearGradient id='metal' x1='0' x2='1'><stop offset='0' stopColor='#a5b5c3'/><stop offset='1' stopColor='#51677e'/></linearGradient></defs><ellipse cx='91' cy='155' rx='70' ry='9' fill='#c38d5a' opacity='.18'/><g transform='translate(13 17) rotate(-13 80 80)'><path d='M25 42 Q61 14 112 37 L83 145 Q80 151 75 145Z' fill='#e7a24a' stroke='#9c5d31' strokeWidth='3.7'/><path d='M30 43 Q65 25 106 40 L82 132 Q81 139 76 129Z' fill='#f8cb66' stroke='#c27532' strokeWidth='2'/><path d='M22 40 Q62 11 115 34 Q119 39 113 48 Q67 34 29 52 Q21 50 22 40Z' fill='url(#crust)' stroke='#a1552a' strokeWidth='3'/>{[[52,58],[87,58],[69,82],[81,105]].map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r='8.5' fill='#d65e37' stroke='#a93f2c' strokeWidth='1.5'/><circle cx={x-2} cy={y-2} r='1.1' fill='#ffc390'/></g>)}<path d='M46 74l7 8m33 9l8 3m-28 15l4 4m28-57l4-1' stroke='#779045' strokeWidth='3' strokeLinecap='round'/></g><g transform='translate(126 15) rotate(9 26 66)'><path d='M28 115v21m-22 4h44' stroke='#687e94' strokeWidth='5' strokeLinecap='round'/><path d='M7 68v22a21 21 0 0 0 42 0V68' fill='none' stroke='#536a80' strokeWidth='4' strokeLinecap='round'/><rect x='14' y='16' width='29' height='77' rx='14.5' fill='url(#metal)' stroke='#425971' strokeWidth='3'/>{[28,38,48,58,68,78].map(y=><line key={y} x1='19' x2='38' y1={y} y2={y} stroke='#40566e' strokeWidth='2.4' strokeLinecap='round'/>)}<path d='M23 95h10' stroke='#3b536d' strokeWidth='3'/></g><g fill='none' stroke='#fff7e2' strokeLinecap='round' strokeWidth='2.5'><path d='M38 20q-6-8 1-15m17 14q-6-7 0-13m16 18q-5-6 0-13'/></g></svg>:<CalendarDays className='art-icon calendar-icon' strokeWidth={1.6}/>}<span className='art-dot'/></div>;
-}
 function allDays(start:string,end:string){const a=new Date(start+'T12:00Z'),b=new Date(end+'T12:00Z');if(!Number.isFinite(+a)||!Number.isFinite(+b)||a>b||(Number(b)-Number(a))/86400000>60)return '';const days=[];while(a<=b){days.push(a.toISOString().slice(0,10));a.setUTCDate(a.getUTCDate()+1)}return days.join(', ')}
 function RegistrationChart({stats,weekly=false}:{stats:Stat[];weekly?:boolean}){
  const known=stats.length>0&&stats.every(x=>x.signups!==null);
  const grouped:Record<string,number>={};stats.forEach(x=>x.signupDays?.forEach(d=>{const dt=new Date(d.date+"T12:00Z");if(weekly)dt.setUTCDate(dt.getUTCDate()-((dt.getUTCDay()+6)%7));const k=dt.toISOString().slice(0,10);grouped[k]=(grouped[k]||0)+d.count}));
  const dates=Object.keys(grouped).sort();if(!known||!dates.length)return <div className='chart-empty'><ChartNoAxesColumn size={35}/><b>Пока нет данных для графика</b><small>После первой подтверждённой регистрации появится динамика.</small></div>;
+ if(dates.length===1)return <p className="solo-point">{weekly?"Неделя с ":""}{fmt(dates[0])} · регистраций {grouped[dates[0]]}. Для динамики нужны данные за несколько {weekly?"недель":"дней"}.</p>;
  let n=0;const points=dates.map(d=>({d,v:n+=grouped[d]}));const ymax=Math.max(3,Math.ceil(n/3)*3);const span=points.length===1?1:points.length-1;const coords=points.map((p,i)=>[points.length===1?300:50+i/span*500,190-p.v/ymax*150]);
  return <div className='chart-wrap'><svg role='img' aria-label={'Динамика подтверждённых регистраций: '+n} viewBox='0 0 600 235'>{[40,90,140,190].map((y,i)=><g key={y}><line x1='42' y1={y} x2='558' y2={y} stroke='#e3e8f3' strokeDasharray='4 4'/><text x='32' y={y+4} textAnchor='end' fontSize='10' fill='#748196'>{Math.round(ymax*(3-i)/3)}</text></g>)}<polygon points={`${coords[0][0]},190 ${coords.map(x=>x.join(",")).join(" ")} ${coords[coords.length-1][0]},190`} fill="#738dff" opacity=".12"/><polyline points={coords.map(x=>x.join(',')).join(' ')} fill='none' stroke='#3455e8' strokeWidth='3' strokeLinecap='round'/>{coords.map(([x,y],i)=><g key={i}><circle cx={x} cy={y} r='5' fill='#3455e8'/><text x={x} y={Math.max(15,y-12)} fontSize='13' textAnchor='middle' fill='#152238'>{points[i].v}</text>{(points.length<7||i%Math.ceil(points.length/5)===0)&&<text x={x} y='218' fontSize='10' textAnchor='middle' fill='#748196'>{fmt(points[i].d)}</text>}</g>)}</svg></div>
 }
@@ -366,32 +359,62 @@ const sampleStats:Stat[]=[
  {positionId:'mail',clicks:99,signups:2,signupDays:[{date:'2027-01-24',count:2}]},
 ];
 const demoChannelNames:Record<string,string>={start:'Telegram «Физтех.Стартапы»',students:'Telegram «Студенты МФТИ»',vk:'VK «MIPT Live»',mail:'Email-рассылка ОСП'};
-function Analytics({campaign,stats,example,advice,onCreate,onRefresh,onExpense}:{campaign?:Campaign;stats:Stat[];example:boolean;advice:React.ReactNode;onCreate:()=>void;onRefresh:()=>void;onExpense:(n:number)=>void}){
- const [period,setPeriod]=useState('days');const [range,setRange]=useState('all');
- const measured=example?sampleStats:stats;const known=measured.length>0&&measured.every(x=>x.signups!==null);
- const total=known?measured.reduce((n,x)=>n+(x.signups||0),0):null;const clicks=measured.reduce((n,x)=>n+x.clicks,0);
- const goal=example?50:Number(campaign?.params.goal||0);const days=example?7:campaign?Math.max(0,Math.ceil((Date.parse(campaign.selectedDate)-Date.parse(todayISO()))/86400000)):null;
- const data=range==='all'?measured:measured.map(x=>({...x,signupDays:(x.signupDays||[]).filter(d=>d.date>=(example?'2027-01-18':new Date(Date.now()-7*86400000).toISOString().slice(0,10)))}));
- function exportReport(){const rows=[['Канал','Переходы','Регистрации'],...measured.map(x=>[example?demoChannelNames[x.positionId]:campaign?.recommendations.channels.find(y=>y.id===x.positionId)?.name||x.positionId,String(x.clicks),String(x.signups??'нет данных')])];const escaped=rows.map(r=>r.map(v=>'"'+v.replace(/"/g,'""')+'"').join(';')).join('\n');const url=URL.createObjectURL(new Blob(['\ufeff'+(example?'Пример демонстрационных данных\n':'')+escaped],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='atlas-'+(example?'example':'report')+'.csv';a.click();URL.revokeObjectURL(url)}
- return <>{example&&<div className="demo-banner"><b>Демо-данные · пример интерфейса</b><span>Цифры условные, не результаты реального мероприятия.</span><button className="text-button" onClick={onCreate}>Создать свою кампанию <ArrowRight size={14}/></button></div>}<div className="analytics-toolbar"><div><CalendarDays size={16}/><b>{example?'Пицца-питч МФТИ · 25 января':campaign?.params.title||'Кампания не выбрана'}</b></div><div className="row"><button onClick={onRefresh} disabled={example||!campaign}>Обновить</button><button onClick={exportReport} disabled={!measured.length}>Экспорт отчёта</button></div></div>
- <div className="metric-row analytics-metrics reference-metrics"><section><small>Регистрация →</small><strong>{total??'—'} {total!==null?<span>участников</span>:null}</strong><small>Цель — {goal||'—'} участников {total!==null&&goal?' · '+Math.round(total/goal*100)+'%':''}</small><div className="progress-track"><span style={{width:Math.min(100,100*(total||0)/Math.max(goal,1))+'%'}}/></div></section><section><small>Общий охват →</small><strong>{example?'21 900':'—'}</strong><small>{example?'Условный охват':'Охват не подключён'}</small><small>{measured.length?clicks+' переходов':'Нет ссылок'}</small></section><section><small>Конверсия в заявку</small><strong>{total!==null&&clicks?(100*total/clicks).toFixed(1).replace('.',',')+'%':'—'}</strong><small>Из переходов в регистрацию</small></section><section><small>До встречи осталось</small><strong>{days===null?'—':days+' дней'}</strong><small>{example?'25 января':campaign?fmt(campaign.selectedDate):'Дата не выбрана'}</small></section></div>
- <div className="analytics-layout reference-analytics"><div className="analytics-main"><section className="analytics-chart"><div className="row chart-toolbar"><h2>Динамика регистраций</h2><div className="row"><div className="segmented"><button className={period==='days'?'primary':''} onClick={()=>setPeriod('days')}>По дням</button><button className={period==='weeks'?'primary':''} onClick={()=>setPeriod('weeks')}>По неделям</button></div><select aria-label="Период графика" value={range} onChange={e=>setRange(e.target.value)}><option value="all">{example?'12–24 янв.':'Весь период'}</option><option value="week">Последние 7 дней</option></select></div></div><RegistrationChart stats={data} weekly={period==='weeks'}/><small>{example?'Учебный пример.':'Подтверждённые регистрации из тестовой формы; внешние заявки неизвестны.'}</small></section>
- <section><h2>Эффективность каналов продвижения</h2>{!measured.length&&<p>Создайте ссылки в разделе «Материалы», чтобы измерить результаты.</p>}{measured.map((x,i)=><div className="channel-chart-row" key={x.positionId}><div className="row"><b>{i+1}. {example?demoChannelNames[x.positionId]:campaign?.recommendations.channels.find(y=>y.id===x.positionId)?.name||x.positionId}</b><small>{x.signups??'—'} регистраций {known&&total?' · '+Math.round(100*(x.signups||0)/total)+'%':''} · {x.clicks} переходов</small></div><div className="progress-track"><span style={{width:(known?(x.signups||0)/Math.max(1,total||0):x.clicks/Math.max(1,...measured.map(s=>s.clicks)))*100+'%'}}/></div></div>)}</section></div>
- <div className="analytics-side">{example?<section className="advice-card"><div className="ai-heading"><Sparkles size={19}/><h2>Совет ИИ</h2><em>Пример</em></div><p>До встречи 7 дней. В примере не хватает 16 регистраций до цели. Сначала проверьте публикации в канале с лучшим результатом и подготовьте напоминание.</p><button className="primary" onClick={onCreate}>Создать кампанию для анализа</button><small>Иллюстрация совета. Модель здесь не запускалась.</small></section>:advice}
- <section><h2>Аудитория и статус</h2>{example?<><small>Состав участников (пример)</small>{[['Студенты МФТИ','72%'],['Выпускники','18%'],['Внешние гости','10%']].map(([n,v])=><div className="audience-row" key={n}><span><i/> {n}</span><b>{v}</b></div>)}<div className="audience-bar"><span style={{width:'72%'}}/><span style={{width:'18%'}}/><span style={{width:'10%'}}/></div><small>Условная структура аудитории</small></>:<><p>{campaign?'Целевая аудитория: '+campaign.params.audience:'Аудитория пока не задана'}</p><small>Состав фактических участников пока не измеряется.</small><div className="audience-row"><span>Подтверждённые регистрации</span><b>{total??'—'}</b></div><div className="audience-row"><span>До цели</span><b>{total!==null&&goal?Math.max(0,goal-total):'—'}</b></div></>}</section>{campaign&&<section><h2>Фактические расходы</h2><label>Сумма, ₽<input key={campaign.expenses} type='number' min='0' defaultValue={campaign.expenses??''} onBlur={e=>{if(e.target.value!==''&&Number(e.target.value)>=0)onExpense(Number(e.target.value))}}/></label><small>Внешняя интеграция регистраций не подключена.</small></section>}</div></div></>;
+function Analytics({campaign,stats,example,advice,onCreate,onRefresh,onExpense,range,setRange}:{range:string;setRange:(v:string)=>void;campaign?:Campaign;stats:Stat[];example:boolean;advice:React.ReactNode;onCreate:()=>void;onRefresh:()=>void;onExpense:(n:number)=>void}){
+ const [period,setPeriod]=useState("days")
+ const data=example?sampleStats:stats
+ const anchor=example?"2027-01-24":todayISO()
+ const offset=(n:number)=>new Date(Date.parse(anchor)-n*86400000).toISOString().slice(0,10)
+ const days=range==="week"?7:30
+ const start=range==="all"?"":offset(days-1)
+ const rows=data.map(x=>{
+ const signupDays=x.signupDays?.filter(d=>d.date>=start&&d.date<=anchor)
+ const clicks=!start?x.clicks:x.days?.filter(d=>d.date>=start&&d.date<=anchor).reduce((a,d)=>a+d.clicks,0)??null
+ const signups=x.signups===null?null:!start?x.signups:signupDays?.reduce((a,d)=>a+d.count,0)??null
+ return {...x,clicks,signups,signupDays,name:example?demoChannelNames[x.positionId]:campaign?.recommendations.channels.find(y=>y.id===x.positionId)?.name||x.positionId}
+ }).sort((a,b)=>(b.signups??b.clicks??0)-(a.signups??a.clicks??0))
+ const total=rows.length&&rows.every(x=>x.signups!==null)?rows.reduce((a,x)=>a+(x.signups||0),0):null
+ const clicks=rows.length&&rows.every(x=>x.clicks!==null)?rows.reduce((a,x)=>a+(x.clicks||0),0):null
+ const goal=example?50:Number(campaign?.params.goal||0)
+ const remaining=campaign?Math.floor((Date.parse(campaign.selectedDate)-Date.parse(anchor))/86400000):0
+ const lifetime=stats.length&&stats.every(r=>r.signups!==null)?stats.reduce((n,r)=>n+(r.signups||0),0):null
+ const prev=start&&!example&&total!=null?data.flatMap(x=>x.signupDays||[]).filter(d=>d.date>=offset(days*2-1)&&d.date<start).reduce((a,d)=>a+d.count,0):null
+ function exportReport(){
+ const records=[["Канал","Переходы","Регистрации","С","По"],...rows.map(r=>[r.name,String(r.clicks??"Нет данных"),String(r.signups??"Нет данных"),start||"Всё время",anchor])]
+ const csv=records.map(row=>row.map(v=>'"'+(/^[=+@\-\t\r]/.test(v)?"'":"")+v.replace(/"/g,'""')+'"').join(";")).join("\n")
+ const a=document.createElement("a")
+ a.href=URL.createObjectURL(new Blob(["\ufeff"+(example?"Учебный пример\n":"")+csv],{type:"text/csv;charset=utf-8"}))
+ a.download=example?"atlas-demo.csv":"atlas-report.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ }
+ return <div className="event-report">
+ {example&&<div className="tools-head"><em>Демо-данные · пример интерфейса</em><span>Пицца-питч МФТИ · условные показатели</span></div>}
+ <div className="tools-head"><select aria-label="Период графика" value={range} onChange={e=>setRange(e.target.value)}><option value="all">Весь период</option><option value="week">Последние 7 дней</option><option value="month">Последние 30 дней</option></select><div className="row">{campaign&&<button onClick={onRefresh}>Обновить</button>}<button disabled={!rows.length} onClick={exportReport}>Экспорт отчёта</button></div></div>
+ {!rows.length?<section><h2>Пока нет ссылок</h2><p>Подготовьте анонсы и откройте ссылку из публикации, чтобы увидеть статистику.</p><button onClick={onCreate}>{campaign?"К подготовке":"Создать мероприятие"}</button></section>:<>
+ <section><div className="report-numbers"><div>Переходы<b>{clicks??"Нет данных"}</b></div><div>Регистрации<b>{total??"Нет данных"}</b></div><div>Переходы в регистрации<b>{clicks&&total!==null?(100*total/clicks).toFixed(1)+"%":"—"}</b></div></div>
+ {total!==null?<><div className="tools-head"><h2>Регистрации нарастающим итогом</h2><div className="tool-tabs"><button aria-pressed={period==="days"} onClick={()=>setPeriod("days")}>По дням</button><button aria-pressed={period==="weeks"} onClick={()=>setPeriod("weeks")}>По неделям</button></div></div>
+ <RegistrationChart stats={rows.map(x=>({...x,clicks:x.clicks||0}))} weekly={period==="weeks"}/>
+ {prev!==null?<p>{total} регистраций за {days} дн. · {prev} за предыдущие {days} дн. · изменение {total>prev?"+":""}{total-prev}. {example?"В примере есть записи только с 12 января.":"Сегодняшний день не завершён."}</p>:!start&&goal>0&&<p>До цели {Math.max(0,goal-total)} из {goal} регистраций.</p>}</>:<p>Внешняя форма не передаёт регистрации.</p>}
+ {!example&&remaining>0&&lifetime!==null&&goal>lifetime&&<p>До мероприятия {remaining} дн. Для цели {goal} нужно в среднем ещё {Math.ceil((goal-lifetime)/remaining)} рег. в день. Расчёт по всем подтверждениям.</p>}
+ <small>{start||"С начала наблюдений"} — {anchor} · UTC{example&&start?" · нет разбивки кликов по дням":""}</small></section>
+ <section><h2>Каналы</h2>{rows.map(x=><div key={x.positionId} className="tool-row"><b>{x.name}</b><span>{x.clicks??"—"} перех. · {x.signups??"—"} рег.</span></div>)}</section>
+ </>}
+ {campaign&&<><section><label>Фактические расходы, ₽<input key={campaign.campaignId} type="number" min={0} step="0.01" defaultValue={campaign.expenses??""} onBlur={e=>{if(e.target.value!==""&&e.target.validity.valid)onExpense(Number(e.target.value))}}/></label>{!start&&campaign.expenses!=null&&!!total&&<p>{(campaign.expenses/total).toFixed(2)} ₽ за регистрацию</p>}</section>{advice}</>}
+ </div>
 }
 function App() {
+  const [seed,setSeed]=useState<Candidate>()
   const [slots, setSlots] = useState<Slot[]>([]);
   const [sessionMode,setSessionMode]=useState('demo');
   const [realCabinet,setRealCabinet]=useState(false);
-  const [search,setSearch]=useState('');const [eventFilter,setEventFilter]=useState('all');
+  const [search,setSearch]=useState('');
   const [activeChannel,chooseChannel]=useState('');
   const [newDay,setNewDay]=useState('');
   const [newExcluded,setNewExcluded]=useState('');
   const [ownName,setOwnName]=useState('');
+  const [lastForm,rememberForm]=useState<{fields:Fields;slots:Slot[]}|null>(null);
   const [draftStatus,setDraftStatus]=useState('');
   const [selectedMap,setSelectedMap]=useState('');
   const [directory,setDirectory]=useState<DirectoryEvent[]>([]);const [calendarDate,setCalendarDate]=useState(todayISO());
+  const [reportPeriod,setReportPeriod]=useState("all");
   const [advice,setAdvice]=useState<Record<string,{mode:string;message:string;page:number}>>({});
   const [analysisDates,setAnalysisDates]=useState<{mode:string;analysis:Record<string,string|boolean|null>}|null>(null);const [importText,setImportText]=useState('');const [importSource,setImportSource]=useState('');const [importDraft,setImportDraft]=useState<ImportDraft|null>(null);const [importConfirm,setImportConfirm]=useState(false);const [catalog,setCatalog]=useState<ImportedEvent[]>([]);const [csvText,setCsvText]=useState('');const [csvPreview,setCsvPreview]=useState<CsvPreview|null>(null);const [csvConfirm,setCsvConfirm]=useState(false);const [csvName,setCsvName]=useState('');
   const submitting=useRef(false);
@@ -427,18 +450,18 @@ function App() {
   function load() {
     return run(async () => {
       const s=await api('session'); setSessionMode(s.kind);setRealCabinet(s.realCabinet);
-      const [plans,saved,dir]=await Promise.all([loadPlans(),api('draft'),api('events')]);setList(plans);setDirectory(dir);const upcoming=dir.filter((x:DirectoryEvent)=>x.start>=todayISO()).map((x:DirectoryEvent)=>x.start).sort()[0];setCalendarDate(upcoming||todayISO()); if(saved?.fields){form({...blank,...saved.fields});setSlots(saved.slots||[]);}
+      const [plans,saved,dir]=await Promise.all([loadPlans(),api('draft'),api('events')]);setList(plans);setDirectory(dir);const upcoming=dir.filter((x:DirectoryEvent)=>x.start>=todayISO()).map((x:DirectoryEvent)=>x.start).sort()[0];setCalendarDate(upcoming||todayISO()); if(saved?.fields){rememberForm({fields:{...blank,...saved.fields},slots:saved.slots||[]});}
       ready(true);
     });
   }
   useEffect(() => {
     if (location.pathname !== "/register") void load();
   }, [code]);
-  useEffect(()=>{if(!loaded || page!==5)return;setDraftStatus('Сохраняем…');const t=setTimeout(()=>{api('draft',{fields:f,slots}).then(()=>setDraftStatus('Черновик сохранён')).catch(()=>setDraftStatus('Ошибка сохранения. Повторите изменение.'));},650);return ()=>clearTimeout(t)},[f,slots,page,loaded]);
+  useEffect(()=>{if(!loaded || page!==5)return;setDraftStatus('Сохраняем…');const t=setTimeout(()=>{api('draft',{fields:f,slots}).then(()=>{rememberForm({fields:f,slots});setDraftStatus('Черновик сохранён')}).catch(()=>setDraftStatus('Ошибка сохранения. Повторите изменение.'));},650);return ()=>clearTimeout(t)},[f,slots,page,loaded]);
   async function persist(item: Campaign) {
     const out=await api('plans',item);
     const next={...item,version:out.version,modifiedAt:new Date().toISOString()};
-    setList(old=>old.map(x=>x.campaignId===next.campaignId?next:x));setAdvice(old=>{const copy={...old};delete copy[next.campaignId];return copy});
+    setList(old=>old.map(x=>x.campaignId===next.campaignId?next:x));setAdvice(old=>{const copy={...old};for(const k of Object.keys(copy))if(k.startsWith(next.campaignId+"-"))delete copy[k];return copy});
     return next;
   }
   function update(changes: Partial<Campaign>) {
@@ -475,11 +498,14 @@ function App() {
     if (p === 6 && list[i]) edit(list[i].actions);
     if(p===8)run(async()=>setCatalog(await api('catalog')));
     if(p===7)chooseChannel('');
+    setSeed(undefined);
+    if(p===4)setReportPeriod("all");
     if(p>=10)setVisit(n=>n+1);
     set(p);
     window.scrollTo(0, 0);
   }
   function refresh() {
+    if(c)setAdvice(old=>Object.fromEntries(Object.entries(old).filter(([k])=>!k.startsWith(c.campaignId+"-"))));
     if (c)
       run(async () => {
         statsSet(
@@ -488,7 +514,7 @@ function App() {
       });
   }
   useEffect(() => {
-    if ((page === 4||page===3) && c) {
+    if (page === 4 && c) {
       statsSet([]);
       refresh();
       window.addEventListener("focus", refresh);
@@ -594,9 +620,11 @@ function App() {
   function saveMaterial(changes:Partial<Material>){if(!materialChannel)return;return update({materials:{...c.materials,[materialChannel.id]:{letter:'',post:'',tone:'neutral',sent:false,...material,...changes}}})}
   function copyText(value:string){if(!value)return;run(async()=>{try{await navigator.clipboard.writeText(value);msg('Скопировано')}catch{err('Браузер заблокировал копирование. Выделите текст и скопируйте вручную.')}})}
   function adviceCard(item:Campaign|undefined, i=index, inline=false){
-    const value=item?advice[item.campaignId]:undefined;
-    const message=value?.message||(item?(item.actions.find(a=>!a.done)?.title||'Проверьте результаты кампании'):'Создайте мероприятие: Atlas сравнит даты и поможет выбрать каналы продвижения.');
-    return <div className={inline?'recommendation-strip':'advice-card insight-panel'}><div className="insight-content"><div className="ai-heading"><Sparkles size={18}/><b>Совет ИИ</b><em>{value?.mode==='ai'?'ИИ':value?.mode==='rules'?'Резерв · правила':item?'Готов к анализу':'Ожидает кампанию'}</em></div><p>{message}</p><small>{value?'Рекомендация, не гарантированный результат.':item?'Текущий следующий шаг из плана. Нажмите для анализа.':'ИИ не запускается без данных.'}</small></div><div className="insight-buttons">{item?<><button className="primary" onClick={()=>run(async()=>{const out=await api('advice',{campaignId:item.campaignId});setAdvice(old=>({...old,[item.campaignId]:out}))})}>{value?'Обновить совет':'Получить совет ИИ'}</button><button className="text-button" onClick={()=>go(value?.page===7&&!item.actions.some(a=>a.channelId)?3:(value?.page??(item.stage&&item.stage>=6?6:2)),i)}>{value?'Перейти к действию':'Открыть рекомендации'} <ArrowRight size={14}/></button></>:<button className="primary" onClick={()=>go(5)}>Создать мероприятие</button>}</div></div>
+    const scope=page===4?reportPeriod:page===1||page===0?"plan":"setup"
+    const token=item?item.campaignId+"-"+scope:""
+    const value=advice[token];
+    const message=value?.message||(page===4?"Сопоставим статистику с задачами и общей целью мероприятия.":item?(item.actions.find(a=>!a.done)?.title||'Проверьте результаты кампании'):'Создайте мероприятие: Atlas сравнит даты и поможет выбрать каналы продвижения.');
+    return <div className={inline?'recommendation-strip':'advice-card insight-panel'}><div className="insight-content"><div className="ai-heading"><Sparkles size={18}/><b>{page===4?"ИИ · разбор отчёта":"ИИ · следующий шаг"}</b><em>{value?.mode==='ai'?'ИИ':value?.mode==='rules'?'По правилам':item?'Готов к анализу':'Ожидает кампанию'}</em></div><p>{message}</p><small>{value?'Рекомендация, не гарантированный результат.':item?'Проверим задачи, ссылки и прогресс регистраций.':'ИИ не запускается без данных.'}</small></div><div className="insight-buttons">{item?<><button className="primary" onClick={()=>run(async()=>{const out=await api('advice',{campaignId:item.campaignId,planning:page===0||page===1,period:page===4?reportPeriod:"all"});setAdvice(old=>({...old,[token]:out}))})}>{value?'Обновить совет':'Получить совет ИИ'}</button>{value?.page!==page&&<button className="text-button" onClick={()=>go(value?.page===7&&!item.actions.some(a=>a.channelId)?3:(value?.page??(item.stage&&item.stage>=6?6:2)),i)}>{value?'Перейти к действию':item.stage&&item.stage>=6?'Открыть план':'Проверить дату'} <ArrowRight size={14}/></button>}</>:<button className="primary" onClick={()=>go(5)}>Создать мероприятие</button>}</div></div>
   }
   function archiveLegacy(item:Campaign){
     if(!window.confirm('Убрать «'+(item.params.title||item.params.eventType)+'» в архив? Данные и ссылки сохранятся.'))return;
@@ -604,9 +632,9 @@ function App() {
   }
   const events = (
     <section>
-      <h2>Мои мероприятия</h2>
+      <h2>Другие мероприятия</h2>
       <div className='table-search'><input aria-label='Поиск мероприятий' placeholder='Поиск по названию' value={search} onChange={e=>setSearch(e.target.value)}/></div>
-      {list.map((x, i) => ({x,i})).filter(({x})=>(x.params.title||x.params.eventType).toLowerCase().includes(search.toLowerCase())).map(({x,i}) => (
+      {list.map((x, i) => ({x,i})).filter(({x})=>x.campaignId!==c?.campaignId&&(x.params.title||x.params.eventType).toLowerCase().includes(search.toLowerCase())).map(({x,i}) => (
         <div className="line" key={x.campaignId}>
           <div>
             <b>{x.params.title || x.params.eventType}</b>
@@ -625,7 +653,6 @@ function App() {
           <div className="row"><button onClick={() => go(x.stage||2, i)}>Продолжить</button><button onClick={()=>archiveLegacy(x)}>В архив</button></div>
         </div>
       ))}
-      {!list.length && <div className='empty-state'><h2>Подготовьте первую кампанию</h2><p>Выберите дату, найдите до двух каналов, получите план и отдельные ссылки.</p><button className='primary' onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример</button><button onClick={()=>{form(blank);setSlots([]);go(5)}}>Создать с нуля</button></div>}
     </section>
   );
   return (
@@ -636,16 +663,16 @@ function App() {
         </button>
         <div className='nav-caption'>Продвижение</div>
         <nav>
-          <button className={page>=10&&workspacePage===10?"active":""} onClick={()=>go(10)}><LayoutDashboard size={18}/>Обзор</button>
-          <button className={page>=10&&workspacePage===11?"active":""} onClick={()=>go(11)}><Radio size={18}/>Кампании</button>
-          <button className={page>=10&&workspacePage===12?"active":""} onClick={()=>go(12)}><ChartNoAxesColumn size={18}/>Аналитика</button>
+          <button className={page>=10&&page<=12&&workspacePage===10?"active":""} onClick={()=>go(10)}><LayoutDashboard size={18}/>Обзор</button>
+          <button className={page>=10&&page<=12&&workspacePage===11?"active":""} onClick={()=>go(11)}><Radio size={18}/>Кампании</button>
+          <button className={page>=10&&page<=12&&workspacePage===12?"active":""} onClick={()=>go(12)}><ChartNoAxesColumn size={18}/>Аналитика</button>
           <button className={page===9?"active":""} onClick={()=>go(9)}><CalendarDays size={18}/>Календарь</button>
           <div className="nav-caption">Инструменты</div>
           {icons.map((Icon, i) => i===2?null:(
             <button
               key={i}
-              className={page === i||(i===2&&page===9) ? "active" : ""}
-              onClick={() => go(i===2?9:i)}
+              className={(i===0&&[2,3,5,6,7].includes(page))||(i!==3&&page===i)||(i===3&&page===13) ? "active" : ""}
+              onClick={() => go(i===3?13:i)}
             >
               <Icon size={18} />
               {i===3?"Справочник каналов":names[i]}
@@ -660,7 +687,7 @@ function App() {
           </div>
         </footer>
       </aside>
-      <main inert={busy}>
+      <main className={page<10||page===13?"tools-view":""} inert={busy}>
         <header>
           <button
             className="icon mobile"
@@ -674,18 +701,18 @@ function App() {
         </header>
         <div className="row title">
           <h1>
-            {page >= 10 ? ["Обзор","Кампании","Аналитика"][page-10] : page === 0
-              ? "Рабочее пространство"
+            {page===13?"Справочник каналов":page >= 10 ? ["Обзор","Кампании","Аналитика"][page-10] : page === 0
+              ? "Планирование"
               : page === 2
                 ? "Когда лучше провести мероприятие?"
                 : page === 3
                   ? "Каналы продвижения"
                   : page === 4
-                    ? 'Аналитика'
+                    ? 'Отчёты событий'
                     : page===8?'Импорт анонсов':page===9?'Календарь':names[page]}
           </h1>
-          {(page < 2||page===9||page===3||page===4) && (
-            <button className="primary" onClick={() => go(5)}>
+          {(page < 2||page===9||(page===4&&!c)) && (
+            <button className="primary" onClick={() => {form(blank);setSlots([]);go(5)}}>
               <Plus size={18} />
               Создать мероприятие
             </button>
@@ -709,31 +736,23 @@ function App() {
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
-        {page >= 10 ? <CampaignWorkspace key={page+"-"+visit} screen={page} onScreen={setWorkspacePage} onList={()=>go(11)} demo={sessionMode==="demo"} directory={directory} onCalendar={()=>go(9)} onArchiveChange={()=>load()}/> : page === 0 ? (
+        {page===13?<DirectoryChannels api={api} events={directory} choose={ch=>{go(11);setSeed(ch)}}/>:page >= 10 ? <CampaignWorkspace seed={seed} key={page+"-"+visit} screen={page} onScreen={setWorkspacePage} onList={()=>go(11)} demo={sessionMode==="demo"} directory={directory} onCalendar={()=>go(9)} onArchiveChange={()=>load()}/> : page === 0 ? (
           <div className='workspace-grid'>
             <div className='workspace-left'>
-              <section className='hero-card'>
-                <div className='hero-main'>
-                  <EventArt title={c?.params.title||'Пицца-питч'}/>
-                  <div className='hero-copy'>
-                    <span className='eyebrow'>{c?'ТЕКУЩЕЕ МЕРОПРИЯТИЕ':'НАЧНИТЕ ПЛАНИРОВАНИЕ'}</span>
-                    <h2>{c?.params.title||'Соберите нужную аудиторию'}</h2>
-                    {c?<><div className='hero-meta'><span><CalendarDays size={15}/>{fmt(c.selectedDate)}</span><span><MapPin size={15}/>{c.params.venues[0].name}</span><span><Users size={15}/>{c.params.goal} участников · цель</span></div><div className='progress-track'><span style={{width:Math.round((c.actions.filter(a=>a.done).length/Math.max(1,c.actions.length))*100)+'%'}}/></div><small>{c.actions.filter(a=>a.done).length} из {c.actions.length} задач выполнено</small><button className='primary' onClick={()=>go(c.stage||2)}>Продолжить <ArrowRight size={16}/></button></>:<><p>Atlas проверит доступные даты и пересечения, подберёт каналы для вашей аудитории и поможет подготовить продвижение.</p><div className='row hero-actions'><button className='primary' onClick={()=>go(5)}>Начать планирование <ArrowRight size={16}/></button><button onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример</button></div></>}
-                  </div>
-                </div>
-                {adviceCard(c,index,true)}
-              </section>
-              {events}
+              {lastForm?.fields.title&&<div className="tools-head"><small>Последняя форма · {lastForm.fields.title}</small><button onClick={()=>{form(lastForm.fields);setSlots(lastForm.slots);go(5)}}>Открыть форму</button></div>}
+              <section className="plan-focus">{c?<><div className="tools-head"><h2>{c.params.title||c.params.eventType}</h2><div className="row"><button onClick={()=>archiveLegacy(c)}>В архив</button><button className="primary" onClick={()=>go(c.stage||2)}>Продолжить <ArrowRight size={15}/></button></div></div><p>{fmt(c.selectedDate)} · {c.params.venues[0]?.name} · цель {c.params.goal} участников</p>
+               <div className="progress-track"><span style={{width:100*c.actions.filter(a=>a.done).length/Math.max(1,c.actions.length)+"%"}}/></div><small>{c.actions.filter(a=>a.done).length} из {c.actions.length} задач выполнено</small>{adviceCard(c,index,true)}</>:<><h2>Подберите дату и составьте план</h2><p>Отметьте доступные дни площадки. Atlas покажет совпадения с событиями и предложит сроки для анонсов.</p><button onClick={()=>{form(initial);setSlots([]);go(5)}}>Открыть пример <ArrowRight size={15}/></button></>}</section>
+              {list.length>1&&events}
               {!c&&<section className='dashboard-upcoming'><div className='row'><h2>Ближайшие события</h2><button className='text-button' onClick={()=>go(9)}>Вся афиша <ArrowRight size={14}/></button></div>{directory.filter(e=>e.start>=todayISO()).sort((a,b)=>a.start.localeCompare(b.start)).slice(0,3).map(e=><div className='line' key={e.id}><div><small>{shortDate(e.start)} · {e.city}</small><b>{e.title}</b></div><em className={e.review!=='false'?'review-badge':''}>{e.review!=='false'?'На проверке':'Из базы'}</em><button className='text-button' onClick={()=>{setCalendarDate(e.start);go(9)}}>Подробнее</button></div>)}</section>}
             </div>
             <div className='workspace-right'>
               <CalendarBoard mini date={calendarDate} entries={calendarItems(directory,list)} onDate={setCalendarDate} onCampaign={i=>go(2,i)} openCalendar={d=>{setCalendarDate(d);go(9)}}/>
-              <section className='dashboard-actions'><div className='row'><h2>{c?'Ближайшие действия':'Ближайшие сроки'}</h2>{c&&<button className='icon' aria-label='Открыть весь план' onClick={()=>go(6)}><ArrowUpRight size={17}/></button>}</div>{c?.actions.length?c.actions.filter(a=>!a.done).slice(0,3).map((a,i)=><div className='dashboard-task' key={i}><span className='task-check'/><small>{fmt(a.date)}</small><b>{a.title}</b></div>):<><p>Ближайшие сроки из открытых источников</p>{calendarItems(directory,[]).filter(x=>x.kind==='deadline'&&x.date>=todayISO()).slice(0,3).map(x=><button className='dashboard-task deadline-preview' key={x.id} onClick={()=>{setCalendarDate(x.date);go(9)}}><span className='task-check'/><small>{shortDate(x.date)}</small><b>{x.title}</b></button>)}</>}{c&&<button className='text-button' onClick={()=>go(c.stage&&c.stage>=6?6:2)}>Все действия <ArrowRight size={15}/></button>}</section>
+              <section className='dashboard-actions'>{!!c?.actions.length&&c.actions.every(a=>a.done)&&<p>Все задачи выполнены</p>}<div className='row'><h2>{c?'Ближайшие действия':'Ближайшие сроки'}</h2>{c&&<button className='icon' aria-label='Открыть весь план' onClick={()=>go(6)}><ArrowUpRight size={17}/></button>}</div>{c?.actions.length?c.actions.filter(a=>!a.done).sort((a,b)=>a.date.localeCompare(b.date)).slice(0,3).map((a,i)=><div className='dashboard-task' key={i}><small>{fmt(a.date)}</small><b>{a.title}</b></div>):<><p>Ближайшие сроки из открытых источников</p>{calendarItems(directory,[]).filter(x=>x.kind==='deadline'&&x.date>=todayISO()).slice(0,3).map(x=><button className='dashboard-task deadline-preview' key={x.id} onClick={()=>{setCalendarDate(x.date);go(9)}}><small>{shortDate(x.date)}</small><b>{x.title}</b></button>)}</>}{c&&<button className='text-button' onClick={()=>go(c.stage&&c.stage>=6?6:2)}>Все действия <ArrowRight size={15}/></button>}</section>
               
             </div>
           </div>
         ) : page === 1 ? (
-          <><div className='filter-bar'><div className='filter-tabs'>{[['all','Все'],['active','В работе'],['draft','Подготовка']].map(([key,title])=><button className={eventFilter===key?'primary':''} key={key} onClick={()=>setEventFilter(key)}>{title} {key==='all'?list.length:key==='active'?list.filter(x=>(x.stage||2)>=3).length:list.filter(x=>(x.stage||2)<3).length}</button>)}</div><input aria-label='Поиск мероприятий' placeholder='Поиск мероприятий' value={search} onChange={e=>setSearch(e.target.value)}/></div><div className='event-cards'>{list.map((x,i)=>({x,i})).filter(({x})=>(eventFilter==='all'||(eventFilter==='active'?(x.stage||2)>=3:(x.stage||2)<3))&&(x.params.title||x.params.eventType).toLowerCase().includes(search.toLowerCase())).map(({x,i})=><section className='event-card' key={x.campaignId}><div className='event-card-head'><EventArt title={x.params.title||''}/><div><em>{(x.stage||2)>=3?'В работе':'Подготовка'}</em><h2>{x.params.title||x.params.eventType}</h2><small>{fmt(x.selectedDate)} · {x.params.venues[0].name} · {x.params.format||'Формат не указан'}</small><small>Цель — {x.params.goal} участников</small><div className='progress-track'><span style={{width:Math.round((x.actions.filter(a=>a.done).length/Math.max(1,x.actions.length))*100)+'%'}}/></div><small>{x.actions.filter(a=>a.done).length} из {x.actions.length} задач</small></div></div>{adviceCard(x,i,true)}<div className='row'><button className='primary' onClick={()=>go(x.stage||2,i)}>Продолжить</button><button onClick={()=>go(4,i)}>Результаты</button><button className='text-button' onClick={()=>go(2,i)}>Изменить дату</button></div></section>)}<button className='new-event-card' onClick={()=>{form(blank);setSlots([]);go(5)}}><Plus size={27}/><b>Создать новое мероприятие</b><small>Начните с цели и даты</small></button></div><section className="team-event-directory"><div className="row"><h2>Афиша команды</h2><em>{directory.length} событий</em><button className="text-button" onClick={()=>go(9)}>Открыть календарь →</button></div><p>Внешние события из базы Димы — не ваши кампании. Даты и условия уточняйте в источнике.</p><div className="team-event-grid">{directory.filter(x=>(x.title+" "+x.city).toLowerCase().includes(search.toLowerCase())).map(x=><div className="team-event-card" key={x.id}><span className="team-event-icon"><CalendarDays size={21}/></span><div><small>{shortDate(x.start)}{x.end!==x.start?' – '+shortDate(x.end):''} · {x.city}</small><b>{x.title}</b><div className="row"><em className={x.review!=='false'?'review-badge':''}>{x.review!=='false'?'На проверке':'Из базы команды'}</em><a href={x.source} target="_blank" rel="noreferrer">Источник <ArrowUpRight size={12}/></a></div></div></div>)}</div></section></>
+          <Events events={directory} list={list} go={go} archive={archiveLegacy} calendar={d=>{setCalendarDate(d);go(9)}} advice={(x,i)=>adviceCard(x,i,true)}/>
         ) : page === 5 ? (
           <form className='create-layout' onSubmit={e=>{e.preventDefault();run(create)}}>
             <section className='form-core'><div className='row form-heading'><div><h2>О мероприятии</h2><p>Что организуете, для кого и какой результат нужен?</p></div><button type='button' onClick={()=>{form(initial);setSlots([])}}>Заполнить пример</button></div>
@@ -757,7 +776,7 @@ function App() {
               <details className='advanced-fields'><summary>Исключить недоступные дни</summary><div className='row'><input aria-label='Недоступный день' type='date' value={newExcluded} onChange={e=>setNewExcluded(e.target.value)}/><button type='button' disabled={!newExcluded} onClick={()=>{form({...f,excluded:[...new Set([...f.excluded.split(',').map(x=>x.trim()).filter(Boolean),newExcluded])].sort().join(', ')});setNewExcluded('')}}>Исключить день</button></div><div className='chips'>{f.excluded.split(',').map(x=>x.trim()).filter(Boolean).map(d=><button type='button' key={d} onClick={()=>form({...f,excluded:f.excluded.split(',').map(x=>x.trim()).filter(x=>x!==d).join(', ')})}>{fmt(d)} ×</button>)}</div></details></div>}
               <details className='advanced-fields'><summary>Уточнить время (необязательно)</summary>{slots.map((slot,i)=><div className='line slots' key={i}>{(['date','start','end'] as const).map(k=><label key={k}>{k==='date'?'Дата':k==='start'?'С':'До'}<input type={k==='date'?'date':'time'} value={slot[k]} onChange={e=>setSlots(slots.map((v,j)=>j===i?{...v,[k]:e.target.value}:v))}/></label>)}<button type='button' onClick={()=>setSlots(slots.filter((_,j)=>j!==i))}>Убрать</button></div>)}<button type='button' onClick={()=>setSlots([...slots,{date:f.fixedDate?f.start:(f.available.split(',')[0].trim()||f.start),start:'',end:''}])}>Добавить интервал</button></details>
             </section>
-            <section className='create-outcome'><div className='row'><div className='strip-icon'><Sparkles size={22}/></div><h2>Что получите</h2></div><div><CheckCircle2 size={17}/> Сравнение дат и причины выбора</div><div><CheckCircle2 size={17}/> До двух подходящих каналов</div><div><CheckCircle2 size={17}/> План, тексты и ссылки для продвижения</div><p>Площадку вы выбираете сами. Atlas не обещает количество посетителей.</p><small>{draftStatus}</small>{alert}<button disabled={busy} className='primary' type='submit'>{f.fixedDate?'Проверить дату и подобрать каналы':'Подобрать даты'} <ArrowRight size={18}/></button></section>
+            <section className='create-outcome'><p>Даты проверяются по календарю. ИИ помогает расставить каналы по соответствию аудитории. Если модель недоступна, сработают правила.</p><small>{draftStatus}</small>{alert}<button disabled={busy} className='primary' type='submit'>{f.fixedDate?'Проверить дату и подобрать каналы':'Подобрать даты'} <ArrowRight size={18}/></button></section>
           </form>
         ) : page === 8 ? (
           <div className='catalog-layout'>
@@ -775,9 +794,9 @@ function App() {
         ) : page===9 ? (
           <><div className="metric-row calendar-metrics"><section><small>Событий в базе</small><strong>{directory.length}</strong><small>Открытые источники и свои записи</small></section><section><small>Мои мероприятия</small><strong>{list.length}</strong><small>Рабочий кабинет</small></section><section><small>На проверке</small><strong>{directory.filter(e=>e.review!=='false').length}</strong><small>Не участвуют в рекомендациях</small></section></div><CalendarBoard date={calendarDate} entries={calendarItems(directory,list)} onDate={setCalendarDate} onCampaign={i=>go(2,i)}/><button className="text-button calendar-import" onClick={()=>go(8)}><FileInput size={16}/> Импорт анонсов</button></>
         ) : page===3&&!c ? (
-          <DirectoryChannels events={directory} onCreate={()=>go(5)}/>
+          <DirectoryChannels api={api} events={directory} choose={ch=>{go(11);setSeed(ch)}}/>
         ) : page===4&&!c ? (
-          <Analytics stats={[]} example={sessionMode==='demo'} advice={adviceCard(undefined)} onCreate={()=>{form(initial);setSlots([]);go(5)}} onRefresh={()=>{}} onExpense={()=>{}}/>
+          <Analytics range={reportPeriod} setRange={setReportPeriod} stats={[]} example={sessionMode==='demo'} advice={adviceCard(undefined)} onCreate={()=>{form(initial);setSlots([]);go(5)}} onRefresh={()=>{}} onExpense={()=>{}}/>
         ) : !c ? (
           empty
         ) : page === 2 ? (
@@ -849,7 +868,7 @@ function App() {
           </>
         ) : page === 3 ? (
           <>
-            <div className='campaign-select'><label>Мероприятие <select value={c.campaignId} onChange={e=>go(3,list.findIndex(x=>x.campaignId===e.target.value))}>{list.map(x=><option value={x.campaignId} key={x.campaignId}>{x.params.title||x.params.eventType}</option>)}</select></label></div><div className='metric-row'><section><small>Подключено каналов</small><strong>{channels.length} из 2</strong><small>Выбранные каналы продвижения</small></section><section><small>Общий охват аудитории</small><strong>—</strong><small>Охват не подключён</small></section><section><small>Переходы на регистрацию</small><strong>{stats.length?stats.reduce((n,x)=>n+x.clicks,0):'—'}</strong><small>По индивидуальным ссылкам</small></section></div><div className='channels-layout'>
+            <div className='channels-layout'>
             <section>
               <div className='row'><h2>Публикации и каналы продвижения</h2><em>{c.selectedChannelIds.length} из 2</em></div>
               {!c.recommendations.channels.length && (
@@ -888,7 +907,7 @@ function App() {
                 </div>
               ))}
             </section>
-            <div className='channels-side'>{adviceCard(c)}<section className='advice-card'><div className='row'><Sparkles size={21}/><h2>Совет по каналам</h2></div><p>{c.recommendations.mode==='ai'?'ИИ расставил до 8 каналов по приоритету. ':''}Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><p><b>Известная стоимость: {channels.reduce((sum,x)=>sum+(x.cost??0),0)} ₽ из {c.params.budget} ₽</b>. {channels.some(x=>x.cost===undefined||x.cost===null)?'Есть каналы с неизвестной ценой; уточните условия.':''}</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><section><h2>Шаблоны анонсов</h2><div className='template-row'><span>Пост для Telegram</span><button className='text-button' disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>Создать</button></div><div className='template-row'><span>Email-приглашение</span><button className='text-button' disabled={!channels.length||!c.actions.some(x=>x.channelId)} onClick={()=>go(7)}>Создать</button></div><small>Выберите канал и сформируйте план, чтобы подготовить тексты.</small></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
+            <div className='channels-side'><section className='advice-card'><div className='row'><Sparkles size={21}/><h2>Совет по каналам</h2></div><p>{c.recommendations.mode==='ai'?'ИИ расставил до 8 каналов по приоритету. ':''}Сравните аудиторию, срок и условия размещения. Выберите до двух каналов, затем сформируйте план. Стоимость и согласие с организатором проверяются вручную.</p><p><b>Известная стоимость: {channels.reduce((sum,x)=>sum+(x.cost??0),0)} ₽ из {c.params.budget} ₽</b>. {channels.some(x=>x.cost===undefined||x.cost===null)?'Есть каналы с неизвестной ценой; уточните условия.':''}</p><button className='primary' disabled={!channels.length} onClick={()=>run(async()=>{const actions=buildActions(c,channels);await persist({...c,actions,stage:6});edit(actions);set(6)})}>Сформировать план</button></section><details className='map-collapsed'><summary>Карта и координаты каналов</summary><ChannelMap channels={c.recommendations.channels} selected={selectedMap} onSelect={id=>{setSelectedMap(id);document.getElementById('channel-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})}}/></details></div></div><section><h2>Добавить свой канал</h2><div className='row'><input placeholder='Название канала' value={ownName} onChange={e=>setOwnName(e.target.value)}/><button disabled={!ownName.trim()} onClick={()=>{const x={id:crypto.randomUUID(),name:ownName.trim(),reason:'Свой канал организатора',date:null,url:null};update({recommendations:{...c.recommendations,channels:[...c.recommendations.channels,x]}});setOwnName('')}}>Добавить</button></div></section>
 
           </>
         ) : page === 6 ? (
@@ -896,7 +915,7 @@ function App() {
             <section className="plan-summary"><div><h2>{draft.filter(a=>a.done).length} из {draft.length} задач выполнено</h2><p>Проверьте сроки и тексты задач. План можно изменить.</p><div className="progress-track"><span style={{width:100*draft.filter(a=>a.done).length/Math.max(1,draft.length)+"%"}}/></div></div>            <div className="row plan-controls">
               <button
                 className="secondary"
-                disabled={draft.some((a) => !a.date || !a.title.trim())}
+                disabled={draft===c.actions||draft.some((a) => !a.date || !a.title.trim())}
                 onClick={() => {update({actions:draft,stage:6});}}
               >
                 Сохранить план
@@ -947,7 +966,7 @@ function App() {
         ) : (
           <>
             <div className='campaign-select'><label>Мероприятие <select value={c.campaignId} onChange={e=>go(4,list.findIndex(x=>x.campaignId===e.target.value))}>{list.map(x=><option value={x.campaignId} key={x.campaignId}>{x.params.title||x.params.eventType}</option>)}</select></label></div>
-            <Analytics campaign={c} stats={stats} example={false} advice={adviceCard(c)} onCreate={()=>go(5)} onRefresh={refresh} onExpense={expenses=>update({expenses})}/>
+            <Analytics range={reportPeriod} setRange={setReportPeriod} campaign={c} stats={stats} example={false} advice={adviceCard(c)} onCreate={()=>go(c.stage||2)} onRefresh={refresh} onExpense={expenses=>update({expenses})}/>
 
           </>
         )}

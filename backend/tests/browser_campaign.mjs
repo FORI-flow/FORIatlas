@@ -43,6 +43,21 @@ try {
  assert.equal(await page.locator('.column').count(),7)
  assert.deepEqual(await page.locator('.column').evaluateAll(nodes=>nodes.map(n=>Number(n.getAttribute('aria-label').split(' ').at(-1)))),[0,0,0,0,0,0,4])
  await shot('04-results');await mobile('04-results');
+ await b("Регистрации").click()
+ await b("Сравнить с предыдущим периодом").click()
+ await page.locator(".delta").waitFor()
+ assert.ok((await page.locator(".delta").innerText()).includes("+1"))
+ assert.equal(await page.locator(".past").count(),7)
+ await page.locator(".column").last().hover()
+ assert.match(await page.locator(".trend-key").innerText(),/· 1 .*· 0/)
+ await b("Разобрать результаты").click()
+ await page.getByText(/За предыдущий период/).waitFor()
+ assert.match(await page.locator("section.insight-panel p").innerText(),/1 из 1 регистраций/)
+ await shot("comparison")
+ await mobile("comparison")
+ await b("Переходы").click()
+ assert.ok((await page.locator(".delta").innerText()).includes("+4"))
+ await b("Убрать сравнение").click()
  await b('Разобрать результаты').click();await page.getByText('По правилам',{exact:true}).waitFor();await shot('05-advice');
  const download=page.waitForEvent('download');await page.getByRole('link',{name:'Скачать CSV'}).click();const d=await download;const path=await d.path();assert.ok(fs.readFileSync(path,'utf8').includes('75.0'));
  await b('30 дней').click();await page.waitForFunction(()=>document.querySelectorAll('.column').length===30)

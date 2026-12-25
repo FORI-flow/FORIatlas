@@ -8,7 +8,7 @@ import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 from urllib.parse import urlsplit
 from fastapi import FastAPI, Request, HTTPException, Response
@@ -182,6 +182,35 @@ def event_directory(request:Request,response:Response):
         item["channels"]=[{k:ch[k] for k in ("name","url","type","evidence","city") if k in ch} for ch in evt.get("channels",[]) if isinstance(ch,dict)]
         out.append(item)
     return out
+@app.post("/api/directory/shortlist")
+def shortlist(request:Request,response:Response,body:dict):
+    owner,_=session(request,response)
+    audience=workflow.clean(body.get("audience",""),140,True)
+    require(workflow.safe_public(audience),"Опишите аудиторию без контактов и ссылок")
+    keys=body.get("keys")
+    require(isinstance(keys,list) and 1<=len(keys)<=50 and all(isinstance(k,str) for k in keys),"Выберите каналы")
+    items={}
+    for event in catalog("demo",owner,"imported"):
+        if event.get("review")!="false":continue
+        for ch in event.get("channels",[]):
+            key=ch.get("url") or ch.get("name")
+            if key in keys:
+                items[key]={"name":str(ch.get("name",""))[:90],"audience":str(event.get("audience",""))[:120],"topic":str(event.get("title",""))[:90]}
+    require(bool(items),"Обновите справочник")
+    words={w[:5] for w in audience.casefold().split() if len(w)>2}
+    ranked=sorted(items,key=lambda k:-sum(w in " ".join(items[k].values()).casefold() for w in words))[:8]
+    channels=[items[k] for k in ranked]
+    mode="rules"
+    if len(ranked)>1 and all(workflow.safe_public(*c.values()) for c in channels):
+        try:
+            from ai_provider import rankChannels
+            answer=rankChannels({"audience":audience,"channels":channels},owner,reserve=reserve_ai)
+            ranked=[ranked[i] for i in answer["order"]]
+            mode="ai"
+        except Exception:
+            pass
+    return {"keys":ranked[:3],"mode":mode,"considered":len(channels)}
+
 def reserve_ai(day,owner):
     # Atomic reservations across Render restarts; record counts, not prompt content.
     daily=int(os.getenv("ATLAS_AI_DAILY_LIMIT","50"))
@@ -194,7 +223,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.6.4","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.6.5","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -477,10 +506,24 @@ def campaign_advice(request:Request,response:Response,body:dict):
         p=campaign(c,owner,body.get("campaignId"))
         if p.get("workflow")=="campaign":
             manual_stats=workflow.get_stats(c,p,body.get("start"),body.get("end"))
+            if body.get("compareFrom") and body.get("compareTo"):
+                previous=workflow.get_stats(c,p,body["compareFrom"],body["compareTo"])
+                manual_stats["previous"]={k:previous[k] for k in ("clicks","signups")}
         else:manual_stats=None
-        rows=c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=?", (p["campaignId"],)).fetchall()
-        clicks=sum(c.execute("SELECT COUNT(*) FROM atlas_clicks WHERE code=?", (r[0],)).fetchone()[0] for r in rows)
-        signups=sum(c.execute("SELECT COUNT(*) FROM atlas_registrations WHERE code=?", (r[0],)).fetchone()[0] for r in rows) if rows and all(r[2]=="demo" for r in rows) else None
+        if manual_stats is None:
+            rows=c.execute("SELECT code,channel,target FROM atlas_links WHERE campaign=?", (p["campaignId"],)).fetchall()
+            period=body.get("period","all")
+            require(period in ("all","week","month"),"Проверьте период")
+            length={"week":7,"month":30}.get(period)
+            today=datetime.now(timezone.utc).date()
+            start=(today-timedelta(days=length-1)).isoformat() if length else "0001-01-01"
+            def counts(table,lo,hi):
+                return sum(c.execute(f"SELECT COUNT(*) FROM {table} WHERE code=? AND day>=? AND day<=?",(row[0],lo,hi)).fetchone()[0] for row in rows)
+            clicks=counts("atlas_clicks",start,today.isoformat())
+            known=rows and all(r[2]=="demo" for r in rows)
+            signups=counts("atlas_registrations",start,today.isoformat()) if known else None
+            lifetime=counts("atlas_registrations","0001-01-01",today.isoformat()) if known and length else signups
+            prior=counts("atlas_clicks",(today-timedelta(days=2*length-1)).isoformat(),(today-timedelta(days=length)).isoformat()) if length else None
     if manual_stats is not None:return workflow.campaign_summary_advice(p,manual_stats,body,owner,reserve_ai)
     ids=p.get("selectedChannelIds",[])
     materials=p.get("materials",{})
@@ -490,14 +533,19 @@ def campaign_advice(request:Request,response:Response,body:dict):
     if ids and not all(materials.get(i,{}).get("post") for i in ids): options.append("materials")
     if ids and len(rows)<len(ids): options.append("tracking")
     if ids and signups is None and rows: options.append("verify")
-    if ids and signups is not None and signups<goal: options.append("promote")
-    if ids and signups is not None and signups>=goal: options.append("review")
+    if ids and lifetime is not None and lifetime<goal: options.append("promote")
+    if ids and lifetime is not None and lifetime>=goal: options.append("review")
     if not options: options.append("review")
+    tasks=sorted((x for x in p.get("actions",[]) if not x.get("done") and x.get("date")),key=lambda x:x["date"])
+    if length and rows:
+        options.insert(0,"compare")
+    if tasks and body.get("planning"):
+        options.insert(0,"schedule")
     action=options[0];mode="rules"
     if os.getenv("ATLAS_AI_PROVIDER") in ("cloudflare","ollama"):
         try:
             from ai_provider import query
-            out=query("campaignAdvice",{"allowedActions":options,"selectedChannels":len(ids),"links":len(rows),"clicks":clicks,"registrations":signups,"goal":goal},owner,reserve=reserve_ai)
+            out=query("campaignAdvice",{"allowedActions":options,"previousClicks":prior,"periodDays":length,"lifetimeSignups":lifetime,"unfinishedTasks":len(tasks),"nextDue":tasks[0]["date"] if tasks else None,"selectedChannels":len(ids),"links":len(rows),"clicks":clicks,"registrations":signups,"goal":goal},owner,reserve=reserve_ai)
             action=out["action"];mode="ai"
         except Exception:pass
     actions={
@@ -508,7 +556,16 @@ def campaign_advice(request:Request,response:Response,body:dict):
        "promote":("Цель по регистрациям ещё не достигнута. Проверьте анонсы и сравните результаты каналов.",7),
        "review":("Проверьте достигнутую цель, фактические расходы и результаты каналов.",4),
     }
+    if tasks:
+        first=tasks[0]
+        prefix="Пропущен срок" if first["date"]<workflow.moscow_day() else "Ближайшая задача"
+        actions["schedule"]=(f'{prefix} · {first["date"]}. {first["title"]}',6)
+    actions["compare"]=("Проверьте даты публикаций и сравните число размещений в обоих периодах.",7)
     message,page=actions[action]
+    if length:
+        message=f"За {length} дн. {clicks} перех., ранее {prior}. Сегодняшний день не завершён. "+message
+    elif rows and not body.get("planning"):
+        message=f"Переходы за всё время · {clicks}. "+message
     return {"mode":mode,"action":action,"message":message,"page":page}
 
 @app.post("/api/materials")

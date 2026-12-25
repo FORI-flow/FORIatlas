@@ -78,6 +78,7 @@ type Row = {
   linkVersions: number;
 };
 type Results = {
+  signupDays?: { date: string; clicks: number }[] | null;
   rows: Row[];
   clicks: number;
   signups: number | null;
@@ -256,6 +257,7 @@ export default function CampaignWorkspace({
   screen,
   demo,
   directory,
+  seed,
   onCalendar,
   onScreen,
   onList,
@@ -264,6 +266,7 @@ export default function CampaignWorkspace({
   screen: number;
   demo: boolean;
   directory: Directory[];
+  seed?: { name: string; url?: string; type?: string };
   onCalendar: () => void;
   onScreen: (screen: number) => void;
   onList: () => void;
@@ -302,6 +305,17 @@ export default function CampaignWorkspace({
     [advice, setAdvice] = useState<{ mode: string; message: string } | null>(
       null,
     );
+  const [metric, setMetric] = useState<"clicks" | "signups">("clicks");
+  const [past, setPast] = useState<{
+    stats: Results;
+    from: string;
+    to: string;
+  } | null>(null);
+  const [overviewTip, setOverviewTip] = useState<{
+    id: string;
+    mode: string;
+    message: string;
+  } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     queue = useRef<Promise<unknown>>(Promise.resolve()),
     locked = useRef(false);
@@ -331,6 +345,35 @@ export default function CampaignWorkspace({
       ]);
       setList(l);
       setDraft(d);
+      if (seed && screen === 11) {
+        const p = create(),
+          channelId = id();
+        const type =
+          seed.type === "telegram" || seed.url?.includes("t.me/")
+            ? "telegram"
+            : seed.url?.includes("vk.com/")
+              ? "vk"
+              : "site";
+        p.channels = [
+          {
+            id: channelId,
+            name: seed.name,
+            type,
+            contact: seed.url || "",
+            evidence: "Из справочника",
+          },
+        ];
+        p.placements = [
+          freshPlacement(channelId, p.start, "Первое размещение"),
+        ];
+        if (
+          !d ||
+          window.confirm(
+            "Заменить текущий черновик новой кампанией с выбранным каналом?",
+          )
+        )
+          begin(p, true);
+      }
       setArchives(a);
       if (screen === 12 && l.length && view === "list") {
         const first =
@@ -488,6 +531,11 @@ export default function CampaignWorkspace({
     setFrom(a);
     setTo(b);
     setResult(res);
+    setPast(null);
+    if (res.signups === null) {
+      setMetric("clicks");
+      if (sort === "signups") setSort("clicks");
+    }
     setAppliedFrom(a);
     setAppliedTo(b);
     setAdvice(null);
@@ -626,7 +674,11 @@ export default function CampaignWorkspace({
     }).toString();
   const totals = new Map<string, number>();
   for (const row of result?.rows || [])
-    totals.set(row.channelId, (totals.get(row.channelId) || 0) + row.clicks);
+    totals.set(
+      row.channelId,
+      (totals.get(row.channelId) || 0) +
+        (sort === "signups" ? row.signups || 0 : row.clicks),
+    );
   const totalFor = (key: string) => totals.get(key) || 0;
   const pendingPeriod = from !== appliedFrom || to !== appliedTo;
   function range(n: number) {
@@ -638,6 +690,44 @@ export default function CampaignWorkspace({
   }
   const current =
     list.find((c) => c.start <= today && c.end >= today) || list[0];
+  const firstDay =
+    appliedFrom ||
+    [item?.start, result?.days[0]?.date, result?.signupDays?.[0]?.date]
+      .filter((v): v is string => !!v)
+      .sort()[0] ||
+    today;
+  const lastDay = appliedTo || today;
+  const span =
+    Math.round((Date.parse(lastDay) - Date.parse(firstDay)) / 86400000) + 1;
+  const comparingRegistrations =
+    metric === "signups" && result?.signups != null;
+  const shownDays = comparingRegistrations
+    ? result?.signupDays || []
+    : result?.days || [];
+  const shownCount = comparingRegistrations
+    ? result?.signups || 0
+    : result?.clicks || 0;
+  const baseline = comparingRegistrations
+    ? past?.stats.signups
+    : past?.stats.clicks;
+  const compare = () =>
+    run(async () => {
+      if (!item || span < 1) return;
+      setAdvice(null);
+      if (past) {
+        setPast(null);
+        return;
+      }
+      const start = plus(firstDay, -span),
+        end = plus(firstDay, -1);
+      const stats = await req(
+        "campaigns/" +
+          item.campaignId +
+          "/results?" +
+          new URLSearchParams({ start, end }),
+      );
+      setPast({ stats, from: start, to: end });
+    });
   const tabs = item && (
     <>
       <div className="page-name">
@@ -822,6 +912,29 @@ export default function CampaignWorkspace({
                   переходы.
                 </p>
               )}
+              <div className="tipline">
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const out = await req("advice", {
+                        campaignId: current.campaignId,
+                        useAI: true,
+                      });
+                      setOverviewTip({ ...out, id: current.campaignId });
+                    })
+                  }
+                >
+                  <Sparkles size={16} />
+                  ИИ · что проверить
+                </button>
+                {overviewTip?.id === current.campaignId && (
+                  <p>
+                    <em>{overviewTip.mode === "ai" ? "ИИ" : "По правилам"}</em>{" "}
+                    {overviewTip.message}
+                  </p>
+                )}
+              </div>
             </section>
           ) : (
             <section className="all-campaigns">
@@ -1657,28 +1770,93 @@ export default function CampaignWorkspace({
                   <small>Регистрации {demo ? "· тестовые" : ""}</small>
                   <h2>
                     {result.signups ?? "Нет данных"}
-                    {item.goal && result.signups !== null
-                      ? " / " + item.goal
-                      : ""}
                   </h2>
+                  {item.goal && <small>Цель кампании: {item.goal}</small>}
                 </section>
                 <section>
                   <small>Размещения</small>
                   <h2>{result.placements}</h2>
                 </section>
               </div>
-              {result.days.length ? (
+              <div className="metric-switch">
+                <div>
+                  <button
+                    aria-pressed={!comparingRegistrations}
+                    onClick={() => {
+                      setMetric("clicks");
+                      setSort("clicks");
+                      setAdvice(null);
+                    }}
+                  >
+                    Переходы
+                  </button>
+                  {result.signups !== null && (
+                    <button
+                      aria-pressed={comparingRegistrations}
+                      onClick={() => {
+                        setMetric("signups");
+                        setSort("signups");
+                        setAdvice(null);
+                      }}
+                    >
+                      Регистрации
+                    </button>
+                  )}
+                </div>
+                {span > 0 && span <= 3660 && (
+                  <button
+                    disabled={busy || pendingPeriod}
+                    aria-pressed={!!past}
+                    onClick={compare}
+                  >
+                    {past
+                      ? "Убрать сравнение"
+                      : "Сравнить с предыдущим периодом"}
+                  </button>
+                )}
+              </div>
+              {past && baseline != null && (
+                <div className="delta">
+                  <b>
+                    {shownCount > baseline ? "+" : ""}
+                    {shownCount - baseline}
+                  </b>{" "}
+                  · {shownCount} за {firstDay} — {lastDay} ·{" "}
+                  <span>
+                    {baseline} за {past.from} — {past.to}
+                  </span>
+                  <small>
+                    {past.from < item.start
+                      ? "Часть сравнения до начала продвижения. "
+                      : ""}
+                    {lastDay === today
+                      ? "Сегодняшний день ещё не завершён."
+                      : ""}
+                  </small>
+                </div>
+              )}
+              {shownDays.length || past ? (
                 <Trend
-                  days={result.days}
-                  from={
-                    appliedFrom || [item.start, result.days[0].date].sort()[0]
+                  metric={comparingRegistrations ? "Регистрации" : "Переходы"}
+                  days={shownDays}
+                  from={firstDay}
+                  to={lastDay}
+                  previous={
+                    past
+                      ? {
+                          ...past,
+                          days: comparingRegistrations
+                            ? past.stats.signupDays || []
+                            : past.stats.days,
+                        }
+                      : undefined
                   }
-                  to={appliedTo || msk()}
                 />
               ) : (
                 <p>
-                  Переходов пока нет. Скопируйте отдельные ссылки и разместите
-                  материалы.
+                  {comparingRegistrations
+                    ? "За этот период регистраций нет."
+                    : "Переходов пока нет. Скопируйте отдельные ссылки и разместите материалы."}
                 </p>
               )}
             </section>
@@ -1692,6 +1870,9 @@ export default function CampaignWorkspace({
                     onChange={(e) => setSort(e.target.value)}
                   >
                     <option value="clicks">По переходам</option>
+                    {result.signups !== null && (
+                      <option value="signups">По регистрациям</option>
+                    )}
                     <option value="name">По каналу</option>
                     <option value="date">По дате размещения</option>
                   </select>
@@ -1701,7 +1882,7 @@ export default function CampaignWorkspace({
                 <span>Канал</span>
                 <span className="track" />
                 <span>Клики</span>
-                <span>Доля</span>
+                <span>{comparingRegistrations ? "Доля рег." : "Доля"}</span>
                 <span>Регистрации</span>
               </div>
               {[
@@ -1718,13 +1899,32 @@ export default function CampaignWorkspace({
                 ),
               ].map((cid) => {
                 const group = result.rows.filter((x) => x.channelId === cid),
-                  n = group.reduce((a, b) => a + b.clicks, 0);
+                  n = group.reduce((a, b) => a + b.clicks, 0),
+                  counted = comparingRegistrations
+                    ? group.reduce((a, b) => a + (b.signups || 0), 0)
+                    : n;
                 return (
                   <details className="result-group" key={cid}>
                     <summary>
                       <span className="breakdown">
                         <b>
                           {group[0].channel}
+                          {past && (
+                            <small>
+                              Ранее ·{" "}
+                              {past.stats.rows
+                                .filter((r) => r.channelId === cid)
+                                .reduce(
+                                  (a, r) =>
+                                    a +
+                                    (comparingRegistrations
+                                      ? r.signups || 0
+                                      : r.clicks),
+                                  0,
+                                )}{" "}
+                              {comparingRegistrations ? "рег." : "перех."}
+                            </small>
+                          )}
                           <small>
                             {group.length === 1
                               ? states[group[0].status]
@@ -1735,8 +1935,8 @@ export default function CampaignWorkspace({
                           <i
                             style={{
                               width:
-                                (result.clicks
-                                  ? (100 * n) / result.clicks
+                                (shownCount
+                                  ? (100 * counted) / shownCount
                                   : 0) + "%",
                             }}
                           />
@@ -1744,8 +1944,8 @@ export default function CampaignWorkspace({
                         <strong>{n}</strong>
                         <span>
                           {pct(
-                            result.clicks
-                              ? Math.round((n / result.clicks) * 1000) / 10
+                            shownCount
+                              ? Math.round((counted / shownCount) * 1000) / 10
                               : null,
                           )}
                         </span>
@@ -1777,7 +1977,9 @@ export default function CampaignWorkspace({
                             .sort((a, b) =>
                               sort === "date"
                                 ? a.date.localeCompare(b.date)
-                                : b.clicks - a.clicks,
+                                : sort === "signups"
+                                  ? (b.signups || 0) - (a.signups || 0)
+                                  : b.clicks - a.clicks,
                             )
                             .map((x, i) => (
                               <tr key={x.placementId}>
@@ -1833,7 +2035,7 @@ export default function CampaignWorkspace({
             <section className="insight-panel">
               <div className="row">
                 <h2>
-                  <Sparkles size={18} /> Следующий шаг
+                  <Sparkles size={18} /> ИИ · следующий шаг
                 </h2>
                 <button
                   onClick={() =>
@@ -1844,6 +2046,9 @@ export default function CampaignWorkspace({
                           start: appliedFrom,
                           end: appliedTo,
                           useAI: true,
+                          metric: comparingRegistrations ? "signups" : "clicks",
+                          compareFrom: past?.from,
+                          compareTo: past?.to,
                         }),
                       ),
                     )
@@ -1865,7 +2070,7 @@ export default function CampaignWorkspace({
               ) : (
                 <p>
                   {result.clicks
-                    ? "Получите одно действие на основе переходов за выбранный период."
+                    ? "Выберите следующее действие по данным за период."
                     : "Данных пока недостаточно. Опубликуйте анонс, затем проверьте переходы."}
                 </p>
               )}

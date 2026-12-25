@@ -1,0 +1,531 @@
+body:has(.tools-view) {
+  background: #101011;
+  color: #f5f5f7;
+  font-family: -apple-system, BlinkMacSystemFont, "Inter Variable", sans-serif;
+}
+.tools-view {
+  --line: var(--hair);
+  --surface: var(--panel);
+  --accent: var(--blue);
+  --muted: var(--soft);
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.tools-view header {
+  border-color: #2b2b2e;
+  color: var(--soft);
+  font-size: 13px;
+}
+.tools-view header .row button {
+  background: none;
+  color: var(--blue);
+  border: none;
+  font-size: 12px;
+}
+.tools-view .title {
+  margin: 26px 0 18px;
+}
+.tools-view h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 660;
+  letter-spacing: -0.04em;
+}
+.tools-view h2 {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+  margin: 0;
+}
+.tools-view :is(p, small) {
+  color: var(--soft);
+  line-height: 1.5;
+}
+.tools-view p {
+  font-size: 14px;
+  margin: 9px 0;
+}
+.tools-view small {
+  font-size: 12px;
+}
+.tools-view
+  :is(section, .insight-panel, .calendar-surface, .advice-card, .plan-summary) {
+  background: var(--panel);
+  border: 1px solid #2b2b2e;
+  box-shadow: none;
+  border-radius: 16px;
+  padding: 22px 24px;
+  min-width: 0;
+}
+.tools-view
+  :is(
+    .source-mode,
+    .recommendation-strip,
+    .chart-empty,
+    .date-next,
+    .info,
+    .plan-summary,
+    .campaign-select,
+    .calendar-agenda section,
+    .insight-content,
+    .strip-icon,
+    .advice-card
+  ) {
+  background: var(--panel);
+  border-color: var(--hair);
+  color: inherit;
+  box-shadow: none;
+}
+.tools-view :is(.recommendation-strip, .source-mode) {
+  padding: 15px 0 0;
+  margin-top: 18px;
+  border: none;
+  border-top: 1px solid var(--hair);
+  border-radius: 0;
+}
+.tools-view em {
+  display: inline-flex;
+  background: #303033;
+  color: #c7c7cc;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 450;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.tools-view
+  button:not(.icon):not(.text-button):not(.calendar-day):not(
+    .calendar-cell
+  ):not(.deadline-preview):not(.day) {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #303032;
+  color: #f2f2f4;
+  padding: 8px 13px;
+  font-size: 13px;
+  line-height: 1.35;
+  min-height: 34px;
+  font-weight: 510;
+  gap: 6px;
+  max-width: 100%;
+  text-decoration: none;
+  box-shadow: none;
+}
+.tools-view
+  button.primary:not(.icon):not(.text-button):not(.calendar-day):not(
+    .calendar-cell
+  ):not(.deadline-preview):not(.day) {
+  background: var(--action);
+  color: white;
+}
+.tools-view button:hover:not(:disabled) {
+  filter: brightness(1.2);
+}
+.tools-view
+  :is(a, summary, .text-button, .ai-heading svg, .insight-content svg) {
+  color: var(--blue);
+  cursor: pointer;
+}
+.tools-view :is(input:not([type="checkbox"]), textarea, select) {
+  border: 1px solid #414145;
+  border-radius: 8px;
+  background: #242426;
+  color: #f5f5f7;
+  font: inherit;
+  font-size: 14px;
+  padding: 10px 11px;
+  max-width: 100%;
+  color-scheme: dark;
+  min-width: 0;
+}
+.tools-view :is(input, textarea)::placeholder {
+  color: #99999f;
+}
+.tools-view .row {
+  gap: 9px;
+}
+.tools-view
+  :is(.workspace-grid, .workspace-left, .workspace-right, .event-report) {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tools-view :is(.workspace-left, .workspace-right, .event-report) > section {
+  margin: 0;
+}
+.tools-view .dashboard-task {
+  display: grid;
+  grid-template-columns: 75px minmax(0, 1fr);
+  border-color: var(--hair);
+  background: none;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  padding: 12px 0;
+  white-space: normal;
+  height: auto;
+}
+.tools-view .dashboard-task b {
+  font-size: 13px;
+}
+.tools-view .line {
+  border-color: var(--hair);
+  min-width: 0;
+}
+.tools-view .progress-track {
+  background: #38383a;
+  height: 6px;
+  margin: 16px 0 8px;
+}
+.tools-view .progress-track span {
+  background: #409cff;
+}
+.tools-view .create-outcome {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: none;
+  gap: 10px;
+}
+.tools-view .create-outcome p {
+  max-width: 560px;
+}
+.tools-view .create-outcome button.primary {
+  width: auto;
+  margin: 0;
+}
+.tools-view :is(.segmented, .tool-tabs, .metric-switch) {
+  background: transparent;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 0;
+}
+.tools-view .segmented button.primary,
+.tools-view
+  .tool-tabs
+  button[aria-pressed="true"]:not(.icon):not(.text-button):not(
+    .calendar-day
+  ):not(.calendar-cell):not(.day) {
+  background: #13416d;
+  color: #a6d4ff;
+}
+.tools-view .event-record {
+  border-top: 1px solid var(--hair);
+  padding-bottom: 18px;
+}
+.tool-row,
+.tools-head,
+.tool-filters,
+.metric-switch,
+.tipline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.tool-row {
+  border-top: 1px solid var(--hair);
+  padding: 16px 0;
+}
+.tool-row > div:first-child {
+  min-width: 0;
+  flex: 1 1 270px;
+}
+.tool-row small {
+  display: block;
+  margin: 4px 0;
+}
+.tool-row .row {
+  justify-content: start;
+}
+.tool-row a {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: 13px;
+}
+.tool-row b {
+  font-size: 14px;
+  font-weight: 560;
+}
+.event-record .tool-row {
+  border: none;
+}
+.tool-filters {
+  margin: 16px 0;
+}
+.tool-filters input {
+  flex: 1 1 230px;
+  width: auto;
+}
+.tool-filters select,
+.tools-head select {
+  width: auto;
+}
+.tools-view .tool-help {
+  margin: 0 0 18px;
+}
+.tool-help summary svg {
+  vertical-align: middle;
+}
+.tool-help .tool-filters {
+  margin: 10px 0;
+}
+.tools-view .event-report .tools-head {
+  margin: 0;
+}
+.tools-view .event-report .chart-wrap {
+  max-width: 850px;
+  margin: 0 auto;
+}
+.tools-view .event-report .chart-wrap svg {
+  max-height: 238px;
+}
+.tools-view .report-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--hair);
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+}
+.report-numbers > div {
+  color: var(--soft);
+  font-size: 13px;
+}
+.report-numbers b {
+  display: block;
+  color: white;
+  font-size: 26px;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.report-numbers > div:first-child b {
+  color: var(--blue);
+}
+.tools-view .event-report label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.tools-view .event-report label input {
+  max-width: 220px;
+}
+.tools-view .campaign-select {
+  background: none;
+  padding: 0;
+  border: none;
+}
+.tools-view .campaign-select label {
+  max-width: 100%;
+}
+.tools-view .insight-buttons,
+.tools-view .ai-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tools-view .insight-content {
+  flex: 1;
+  min-width: 0;
+}
+.tools-view .recommendation-strip {
+  flex-wrap: wrap;
+}
+.campaign-workspace .metric-switch,
+.delta {
+  padding: 10px 22px;
+}
+.metric-switch > div {
+  display: flex;
+  gap: 5px;
+}
+.campaign-workspace .metric-switch button[aria-pressed="true"] {
+  background: #13416d;
+  color: #a6d4ff;
+}
+.delta {
+  font-size: 13px;
+  color: var(--blue);
+}
+.delta span,
+.delta small {
+  color: #bbbcc2;
+}
+.delta small {
+  display: block;
+  margin: 4px 0;
+}
+.plot .column .past {
+  background: #9e9ea5;
+}
+.plot .column:has(.past) i {
+  width: 42%;
+  max-width: 28px;
+}
+.tipline {
+  border-top: 1px solid var(--hair);
+  margin-top: 16px;
+  padding-top: 16px;
+  justify-content: start;
+}
+.tipline p {
+  flex: 1 1 280px;
+}
+@media (min-width: 1060px) {
+  .tools-view .workspace-grid {
+    grid-template-columns: minmax(0, 1.8fr) minmax(320px, 1fr);
+  }
+}
+@media (max-width: 780px) {
+  .tools-view h1 {
+    font-size: 22px;
+  }
+  .tools-view .title {
+    margin: 16px 0;
+  }
+  .tools-view
+    :is(
+      section,
+      .insight-panel,
+      .calendar-surface,
+      .advice-card,
+      .plan-summary
+    ) {
+    padding: 15px;
+  }
+  .tools-view .tool-filters > * {
+    width: 100%;
+  }
+  .tools-view .tool-tabs button {
+    flex: 1 1 110px;
+  }
+  .tools-view .tool-row .row {
+    flex-wrap: wrap;
+  }
+  .tools-view .report-numbers {
+    gap: 8px;
+  }
+  .report-numbers > div {
+    font-size: 12px;
+  }
+  .report-numbers b {
+    font-size: 19px;
+  }
+  .tools-view .tools-head select {
+    width: 100%;
+  }
+  .tools-view .create-outcome button.primary {
+    width: 100%;
+  }
+  .tools-view .recommendation-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .campaign-workspace .metric-switch,
+  .delta {
+    padding: 10px;
+  }
+}
+.tools-view .event-report .insight-buttons button {
+  width: auto;
+  flex: none;
+}
+.tools-view .event-report .insight-buttons {
+  justify-content: start;
+  margin-top: 12px;
+}
+.tools-view .event-report .solo-point {
+  padding: 10px 0;
+}
+.tools-view .campaign-select label {
+  background: none;
+}
+.tools-view .event-report .insight-panel {
+  display: block;
+}
+.tools-view .event-report .insight-panel .ai-heading {
+  justify-content: flex-start;
+}
+.tools-view .workspace-grid .deadline-preview {
+  grid-template-columns: 66px minmax(0, 1fr);
+}
+.tools-view .mini-calendar .calendar-grid button:not(.primary) {
+  background: #29292c;
+  border-color: transparent;
+}
+.tools-view .calendar-controls button {
+  max-width: 100%;
+}
+.tools-view .steps {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+}
+.tools-view .steps span {
+  background: none;
+  border: none;
+  color: #a6a6ab;
+  font-size: 13px;
+  padding: 0;
+}
+.tools-view .steps .current {
+  color: var(--blue);
+}
+.tools-view .info {
+  background: none;
+  padding: 0;
+  border: none;
+  gap: 10px;
+}
+.tools-view .channels-side .advice-card {
+  margin: 0;
+}
+.tools-view .channels-side .map-collapsed {
+  background: var(--panel);
+  border-color: var(--hair);
+  box-shadow: none;
+}
+.tools-view .channels-layout .line,
+.tools-view .plan-list .line {
+  border-color: var(--hair);
+}
+.tools-view .campaign-select label {
+  background: transparent !important;
+  padding: 0;
+}
+.tools-view .campaign-select {
+  background: transparent !important;
+}
+.tools-view .event-report .insight-buttons {
+  flex-direction: row;
+  align-items: center;
+}
+.tools-view .calendar-day,
+.tools-view .calendar-cell {
+  background: #242426;
+  border-color: var(--hair);
+}
+.tools-view .calendar-day.selected,
+.tools-view .calendar-cell.selected {
+  outline: 2px solid var(--blue);
+}
+.tools-view .date-card.chosen {
+  background: #172737;
+  border-color: #3588da;
+}
+.tools-view .plan-list input[type="checkbox"] {
+  accent-color: var(--action);
+}

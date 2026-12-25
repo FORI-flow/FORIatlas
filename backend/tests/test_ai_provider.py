@@ -29,3 +29,16 @@ class ProviderTest(unittest.TestCase):
         with patch.object(ai,"urlopen",side_effect=err),self.assertLogs("uvicorn.error",level="WARNING") as logs:
             with self.assertRaises(ValueError):ai.rankChannels({"channels":[{},{}]})
             self.assertIn("403",logs.output[0]);self.assertNotIn("secret-test",logs.output[0])
+
+    def test_local_fit_and_rejected_categories(self):
+        def answer(data):
+            return io.BytesIO(json.dumps({"message":{"content":json.dumps(data)}}).encode())
+        def respond(req,timeout):
+            body=json.loads(req.data)
+            self.assertEqual(body["format"]["required"],["channel_0","channel_1","channel_2"])
+            return answer({"channel_0":"low","channel_1":"high","channel_2":"high"})
+        with patch.dict(os.environ,{"ATLAS_AI_PROVIDER":"ollama","ATLAS_MODEL":"qwen3:1.7b"}):
+            with patch.object(ai,"urlopen",side_effect=respond):
+                self.assertEqual(ai.rankChannels({"channels":[{},{},{}]})["order"],[1,2,0])
+            with patch.object(ai,"urlopen",return_value=answer({"channel_0":"unknown"})):
+                with self.assertRaises(ValueError):ai.rankChannels({"channels":[{}]})
