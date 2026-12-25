@@ -90,11 +90,15 @@ def safe_public(*values):
 def counted(request):
     agent=request.headers.get("user-agent","").lower()
     purpose=(request.headers.get("purpose","")+request.headers.get("sec-purpose","")).lower()
-    return request.method=="GET" and bool(agent) and not purpose and request.headers.get("sec-fetch-mode","navigate")=="navigate" and not any(x in agent for x in ("bot","preview","crawler","curl","wget","python","headless","facebookexternalhit","telegram","vkontakte","vkshare","slackbot","discordbot","whatsapp","linkedinbot"))
+    return request.method=="GET" and bool(agent) and not any(tag in purpose for tag in ("prefetch","preview","prerender")) and request.headers.get("sec-fetch-mode","navigate")=="navigate" and not any(x in agent for x in ("bot","preview","crawler","curl","wget","python","headless","facebookexternalhit","telegrambot","vkshare","slackbot","discordbot","whatsapp/","linkedinbot"))
 
 def normalize(body, old=None):
-    p={"workflow":"campaign","campaignId":ident(body.get("campaignId")),"title":clean(body.get("title",""),180,True),"audience":clean(body.get("audience",""),240,True),"description":clean(body.get("description",""),1500,True),"start":parse_date(body.get("start")).isoformat(),"end":parse_date(body.get("end")).isoformat()}
+    p={"workflow":"campaign","campaignId":ident(body.get("campaignId")),"title":clean(body.get("title",""),180,True),"audience":clean(body.get("audience",""),240,True),"description":clean(body.get("description",""),1500),"start":parse_date(body.get("start")).isoformat(),"end":parse_date(body.get("end")).isoformat()}
     if p["start"]>p["end"]:fail("Начало набора позже окончания")
+    goal=body.get("goal")
+    if goal is not None and (type(goal)!=int or goal<1 or goal>10000000):
+        fail("Цель должна быть целым числом от 1 до 10 000 000")
+    p["goal"]=goal
     budget=body.get("budget")
     if budget is not None and (type(budget) not in (int,float) or not 0<=budget<=100000000):fail("Проверьте бюджет")
     p["budget"]=budget
@@ -298,6 +302,8 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
         ordering = (lambda x: x["channel"].casefold()) if sort=="name" else (lambda x:x["date"]) if sort=="date" else (lambda x:-x["clicks"])
         ordered=sorted(out["rows"],key=ordering)
         groups=list(dict.fromkeys(x["channelId"] for x in ordered))
+        if sort=="clicks":
+            groups.sort(key=lambda cid:-sum(x["clicks"] for x in ordered if x["channelId"]==cid))
         for x in (r for cid in groups for r in sorted((v for v in ordered if v["channelId"]==cid),key=(lambda v:v["date"]) if sort=="date" else (lambda v:-v["clicks"]))):w.writerow([cell(x[k]) for k in ("channel","placementId","date","status","clicks","share","signups","conversion","registrationSource")])
         return Response("\ufeff"+stream.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=campaign-results.csv"})
 
@@ -324,21 +330,56 @@ def material_review(p,body,owner,reserve):
 
 def campaign_summary_advice(p,stats,body,owner,reserve):
     rows=stats["rows"];top=max(rows,key=lambda x:x["clicks"],default=None)
+    grouped={}
+    for row in rows:
+        grouped.setdefault(row["channelId"],[]).append(row)
+    totals={key:sum(r["clicks"] for r in group) for key,group in grouped.items()}
+    ranked=sorted(totals,key=totals.get,reverse=True)
     options=["review"] if stats["clicks"] else []
     if any(x["status"] in ("sent","published") and not x["confirmed"] and x["type"]!="email" for x in rows):options.insert(0,"verify")
     if stats["clicks"]==0:options.insert(0,"promote")
     if stats["signups"] is None:options.insert(0,"tracking")
+    if stats["clicks"] and any(not x["clicks"] and x["status"] in ("draft","ready") for x in rows):
+        options.append("check")
     mode="rules";action=options[0]
     if body.get("useAI") is True:
         try:
             from ai_provider import query
             # IDs and metrics only; no channel names, contacts or URLs.
-            ans=query("campaignAdvice",{"allowedActions":options,"totalPlacements":len(rows),"rowsShown":min(len(rows),30),"placements":[{"index":i,"clicks":x["clicks"],"registrations":x["signups"],"status":x["status"],"confirmed":x["confirmed"]} for i,x in enumerate(rows[:30])],"clicks":stats["clicks"],"registrations":stats["signups"]},owner,reserve=reserve)
+            metrics=[{"index":i,"clicks":totals[key],"posts":len(grouped[key]),
+                      "published":sum(r["status"]=="published" for r in grouped[key]), "pending":sum(not r["clicks"] and r["status"] in ("draft","ready") for r in grouped[key])}
+                     for i,key in enumerate(ranked)]
+            ans=query("campaignAdvice",{"allowedActions":options,"placements":metrics,
+                      "clicks":stats["clicks"],"registrations":stats["signups"]},owner,reserve=reserve)
             if ans.get("action") not in options:raise ValueError("invalid action")
             mode="ai";action=ans["action"]
         except Exception:pass
-    msg=("Наибольшее число переходов по ссылке: "+top["channel"]+" ("+str(top["clicks"])+"). Это не доказательство эффективности канала. ") if top and top["clicks"] else "Переходов пока нет. "
-    msg+={"verify":"Уточните подтверждение размещения: отправка не доказывает публикацию.","tracking":"Регистрации неизвестны для внешней формы; UTM не передают их обратно в Atlas.","promote":"Проверьте, опубликованы ли анонсы и корректны ли ссылки.","review":"Сравните размещения за одинаковый период и решите, что повторить."}[action]
-    target=next((x for x in rows if x["status"] in ("sent","published") and not x["confirmed"] and x["type"]!="email"),None) if action=="verify" else next((x for x in rows if x["signups"] is None),None) if action=="tracking" else next((x for x in rows if not x["confirmed"]),None) if action=="promote" else top
-    if target:msg+=" Следующий шаг: "+target["channel"]+", размещение от "+target["date"]+"."
+    total=stats["clicks"]
+    msg="Переходов пока нет. "
+    if total:
+        best=ranked[0]
+        if list(totals.values()).count(totals[best])>1:
+            msg=f'Несколько каналов набрали по {totals[best]} из {total} переходов. '
+        else:
+            msg=f'{grouped[best][0]["channel"]} — {totals[best]} из {total} переходов. '
+        msg+=("Мало данных для выбора лучшего канала. " if total<30 else "Доля переходов не показывает отдачу от продвижения. ")
+    if len(set(map(len,grouped.values())))>1:
+        msg+="Число размещений различается. "
+    if stats["signups"] is None:
+        msg+="Регистрации на внешнем сайте неизвестны. "
+    pending=next((x for x in rows if not x["clicks"] and x["status"] in ("draft","ready")),None)
+    target=top
+    if action=="tracking":
+        target=next(x for x in rows if x["signups"] is None)
+        msg+="Проверьте передачу меток в отчёте внешней формы."
+    elif action=="verify":
+        target=next(x for x in rows if x["status"] in ("sent","published") and not x["confirmed"] and x["type"]!="email")
+        msg+=f'Уточните факт публикации в канале «{target["channel"]}».'
+    elif pending and (action!="review" or mode=="rules" or total<30):
+        target=pending
+        msg+=f'Проверьте, вышло ли размещение «{target["channel"]}» от {target["date"]}.'
+    elif not total:
+        msg+="Проверьте, что в публикации стоит ссылка Atlas."
+    else:
+        msg+="Протестируйте напоминание с отдельной ссылкой и сравните первые сутки обоих постов."
     return {"mode":mode,"action":action,"message":msg,"placementId":target["placementId"] if target else None}

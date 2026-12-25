@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import "@fontsource-variable/inter";
 import "./style.css";
+import "./workspace.css";
 import CampaignWorkspace from "./campaigns";
 declare const __DEMO__: boolean;
 const demo = __DEMO__,
@@ -188,11 +189,11 @@ async function loadPlans(): Promise<Campaign[]> {
 }
 type Stat = { positionId: string; clicks: number; signups: number | null; days?:{date:string;clicks:number}[];signupDays?:{date:string;count:number}[] };
 const names = [
-  "Обзор",
+  "Планирование",
   "Мероприятия",
   "Календарь",
   "Каналы продвижения",
-  "Аналитика",
+  "Отчёты событий",
   "Создание мероприятия",
   "Ваш план готов",
   "Материалы для продвижения",
@@ -398,6 +399,7 @@ function App() {
   const [list, setList] = useState<Campaign[]>([]),
     [index, idx] = useState(0),
     c = list[index];
+  const [workspacePage,setWorkspacePage]=useState(10),[visit,setVisit]=useState(0);
   const [page, set] = useState(10),
     [open, toggle] = useState(false),
     [busy, wait] = useState(false),
@@ -473,6 +475,7 @@ function App() {
     if (p === 6 && list[i]) edit(list[i].actions);
     if(p===8)run(async()=>setCatalog(await api('catalog')));
     if(p===7)chooseChannel('');
+    if(p>=10)setVisit(n=>n+1);
     set(p);
     window.scrollTo(0, 0);
   }
@@ -629,27 +632,31 @@ function App() {
     <>
       <aside inert={busy} className={open ? "show" : ""}>
         <button className="brand" onClick={() => go(10)}>
-          <span className='logo-mark'>A</span><span className='logo-name'>FORI <strong>Atlas</strong><small>ОСП МФТИ</small></span>
+          <span className='logo-mark'><ChartNoAxesColumn size={21}/></span><span className='logo-name'>FORI <strong>Atlas</strong></span>
         </button>
-        <div className='nav-caption'>Рабочее пространство</div>
+        <div className='nav-caption'>Продвижение</div>
         <nav>
-          <button className={page===10?"active":""} onClick={()=>go(10)}><Radio size={18}/>Кампании</button>
-          {icons.map((Icon, i) => (
+          <button className={page>=10&&workspacePage===10?"active":""} onClick={()=>go(10)}><LayoutDashboard size={18}/>Обзор</button>
+          <button className={page>=10&&workspacePage===11?"active":""} onClick={()=>go(11)}><Radio size={18}/>Кампании</button>
+          <button className={page>=10&&workspacePage===12?"active":""} onClick={()=>go(12)}><ChartNoAxesColumn size={18}/>Аналитика</button>
+          <button className={page===9?"active":""} onClick={()=>go(9)}><CalendarDays size={18}/>Календарь</button>
+          <div className="nav-caption">Инструменты</div>
+          {icons.map((Icon, i) => i===2?null:(
             <button
               key={i}
               className={page === i||(i===2&&page===9) ? "active" : ""}
               onClick={() => go(i===2?9:i)}
             >
               <Icon size={18} />
-              {names[i]}
+              {i===3?"Справочник каналов":names[i]}
             </button>
           ))}
 
         </nav>
         <footer>
-          <em>АБ</em>
+          <em><Layers size={16}/></em>
           <div>
-            Организатор<small>Команда МФТИ</small>
+            Организатор<small>{sessionMode==="demo"?"Деморежим":"Личный кабинет"}</small>
           </div>
         </footer>
       </aside>
@@ -662,12 +669,12 @@ function App() {
           >
             <Menu />
           </button>
-          <span>Офис студенческого предпринимательства</span>
-          <div className='row'><em>{sessionMode==='demo'?'Демо · тестовая регистрация':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(10);location.reload()})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>{['127.0.0.1','localhost'].includes(location.hostname)?'Внешняя форма · тест':'Войти'}</button>}{sessionMode==='real'&&<button onClick={()=>run(async()=>{await api('logout',{});location.reload()})}>Выйти из кабинета</button>}</div>
+          <span>Продвижение мероприятий</span>
+          <div className='row'><em>{sessionMode==='demo'?'Тестовые данные':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(10);location.reload()})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>{['127.0.0.1','localhost'].includes(location.hostname)?'Внешняя форма · тест':'Войти'}</button>}{sessionMode==='real'&&<button onClick={()=>run(async()=>{await api('logout',{});location.reload()})}>Выйти из кабинета</button>}</div>
         </header>
         <div className="row title">
           <h1>
-            {page === 10 ? "Кампании" : page === 0
+            {page >= 10 ? ["Обзор","Кампании","Аналитика"][page-10] : page === 0
               ? "Рабочее пространство"
               : page === 2
                 ? "Когда лучше провести мероприятие?"
@@ -702,7 +709,7 @@ function App() {
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
-        {page === 10 ? <CampaignWorkspace demo={sessionMode==="demo"} directory={directory} onLegacy={()=>go(0)} onArchiveChange={()=>load()}/> : page === 0 ? (
+        {page >= 10 ? <CampaignWorkspace key={page+"-"+visit} screen={page} onScreen={setWorkspacePage} onList={()=>go(11)} demo={sessionMode==="demo"} directory={directory} onCalendar={()=>go(9)} onArchiveChange={()=>load()}/> : page === 0 ? (
           <div className='workspace-grid'>
             <div className='workspace-left'>
               <section className='hero-card'>

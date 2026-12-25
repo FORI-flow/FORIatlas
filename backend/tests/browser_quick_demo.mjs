@@ -10,9 +10,9 @@ const page=await context.newPage();page.setDefaultTimeout(30000);const errors=[]
 page.on('pageerror',e=>errors.push(e.message));const b=name=>page.getByRole('button',{name,exact:true}).first();
 const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
 try{
- await page.goto(base);await b('Открыть демо').waitFor();await b('Открыть демо').click();
- assert.equal(await page.locator('.placement-card').count(),3);
- await b('Сохранить план и ссылки').click();await page.getByText('План сохранён. У каждого размещения своя ссылка.').waitFor();
+ await page.goto(base);await b('Попробовать демо').waitFor();await b('Попробовать демо').click();
+ assert.equal(await page.locator('.channel-chips > div').count(),3);
+ await b('Получить ссылки').click();await page.getByText('План сохранён. У каждого размещения своя ссылка.').waitFor();
  const campaigns=await (await context.request.get(base+'/api/campaigns')).json();const p=campaigns[0],cid=p.campaignId;
  assert.equal(new Set(p.placements.map(x=>x.code)).size,3);
  assert.ok(p.placements.every(x=>x.illustrativeTarget.startsWith('https://example.org/reg?')&&x.target==='demo'));
@@ -21,12 +21,12 @@ try{
  const waitPage=context.waitForEvent('page');await page.getByRole('link',{name:'Тестовый переход'}).first().click();const recipient=await waitPage;
  await recipient.getByRole('button',{name:'Подтвердить регистрацию'}).click();await recipient.getByText('Регистрация подтверждена').waitFor();await recipient.close();
  await page.getByRole('checkbox',{name:/Разрешаю анализ публичного текста/}).check();
- await b('Проверить анонс').click();await page.locator('.placement-card .insight-panel').first().waitFor();
+ await b('Улучшить анонс').click();await page.locator('.placement-card .insight-panel').first().waitFor();
  const review=(await page.locator('.placement-card .insight-panel .ai-heading').first().innerText()).includes('ИИ')?'ai':'rules';await shot('02-review');
- await b('К результатам').click();await page.getByRole('heading',{name:'Результаты кампании'}).waitFor();
+ await b('Результаты').click();await page.getByRole('heading',{name:'Результаты кампании'}).waitFor();
  await b('Обновить статистику').click();await page.waitForFunction(()=>document.querySelector('.campaign-workspace')?.getAttribute('aria-busy')==='false');
  const stats=await (await context.request.get(base+'/api/campaigns/'+cid+'/results')).json();assert.equal(stats.clicks,1);assert.equal(stats.signups,1);
- await b('Разобрать кампанию').click();await page.locator('.campaign-workspace section.insight-panel em').waitFor();
+ await b('Разобрать результаты').click();await page.locator('.campaign-workspace section.insight-panel em').waitFor();
  const advice=(await page.locator('.campaign-workspace section.insight-panel em').innerText()).includes('ИИ')?'ai':'rules';await shot('03-results');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await shot('04-mobile');assert.deepEqual(errors,[]);
  console.log(JSON.stringify({placements:p.placements.length,clicks:stats.clicks,signups:stats.signups,review,advice,errors}));

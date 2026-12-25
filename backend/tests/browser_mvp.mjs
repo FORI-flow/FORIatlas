@@ -13,14 +13,14 @@ const ready=()=>page.waitForFunction(()=>!document.querySelector('main')?.inert)
 const mobileCheck=async name=>{await page.evaluate(()=>window.scrollTo(0,0));await page.setViewportSize({width:390,height:844});await page.waitForTimeout(100);const bounds=await page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,header:document.querySelector('header').getBoundingClientRect().bottom,title:document.querySelector('h1').getBoundingClientRect().top}));assert.equal(bounds.overflow,false,name+': mobile overflow');assert.ok(bounds.title>=bounds.header,name+': sticky header overlap');mobileChecks.push(name);await page.setViewportSize({width:1440,height:900});};
 const shot=async n=>{if(process.env.TEST_SHOTS){fs.mkdirSync(process.env.TEST_SHOTS,{recursive:true});await page.screenshot({path:process.env.TEST_SHOTS+'/'+n+'.png',fullPage:true})}};
 try{
- await page.goto(base);await b('Обзор').waitFor();await b('Обзор').click();await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
+ await page.goto(base);await b('Планирование').waitFor();await b('Планирование').click();await b('Создать мероприятие').waitFor();await shot('01-workspace');await mobileCheck('overview');
  await ready();const directory=await (await context.request.get(base+'/api/events')).json();assert.equal(directory.length,15);assert.equal(directory.filter(e=>e.review==='true').length,4);
  assert.ok(await page.locator('.mini-calendar .calendar-dots i').count()>0);
  await b('Календарь').click();await page.getByRole('heading',{name:'Календарь',exact:true}).waitFor();await ready();
  assert.ok(await page.locator('.full-calendar .calendar-chip').count()>0);await shot('00-calendar');await mobileCheck('calendar');
  await page.getByRole('button',{name:/2027-01-26, событий:/}).click();assert.ok(await page.getByText('Требуется ручная сверка. Не используется в подборе.').count()>0);
- await b('Каналы продвижения').click();await page.getByRole('heading',{name:'Каналы привлечения'}).waitFor();assert.ok(await page.locator('.directory-channel').count()>0);await shot('00-channels-directory');
- await b('Аналитика').click();await page.getByText('Демо-данные · пример интерфейса').waitFor();await page.getByRole('img',{name:/Динамика подтверждённых регистраций: 34/}).waitFor();await shot('00-analytics-example');await mobileCheck('analytics-example');await b('По неделям').click();await b('По дням').click();await b('Обзор').click();
+ await b('Справочник каналов').click();await page.getByRole('heading',{name:'Каналы привлечения'}).waitFor();assert.ok(await page.locator('.directory-channel').count()>0);await shot('00-channels-directory');
+ await b('Отчёты событий').click();await page.getByText('Демо-данные · пример интерфейса').waitFor();await page.getByRole('img',{name:/Динамика подтверждённых регистраций: 34/}).waitFor();await shot('00-analytics-example');await mobileCheck('analytics-example');await b('По неделям').click();await b('По дням').click();await b('Планирование').click();
 
  await b('Создать мероприятие').click();await b('Заполнить пример').click();await ready();await shot('02-create');await mobileCheck('create');
  await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await shot('03-dates');await mobileCheck('dates');
@@ -44,11 +44,11 @@ try{
  await b('К результатам').click();await page.getByRole('heading',{name:'Аналитика'}).first().waitFor();await ready();await b('Получить совет ИИ').click();await ready();await page.getByText(/Рекомендация, не гарантированный результат/).waitFor();await shot('07-results');await mobileCheck('analytics');
  const stats=await (await context.request.get(base+'/api/stats?campaignId='+plan.campaignId)).json();
  assert.equal(stats.reduce((a,x)=>a+x.clicks,0),5);assert.equal(stats.reduce((a,x)=>a+x.signups,0),1);
- await page.reload();await b('Обзор').waitFor();await b('Обзор').click();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
+ await page.reload();await b('Планирование').waitFor();await b('Планирование').click();await b('Продолжить').waitFor();await b('Продолжить').click();await ready();
  await page.setViewportSize({width:390,height:844});await shot('08-mobile');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'mobile overflow');
  await page.setViewportSize({width:1440,height:900});
- await b('Обзор').click();await page.getByRole('heading',{name:'Рабочее пространство'}).waitFor();await shot('09-overview-active');
+ await b('Планирование').click();await page.getByRole('heading',{name:'Рабочее пространство'}).waitFor();await shot('09-overview-active');
  await b('Мероприятия').click();await page.getByRole('heading',{name:'Мероприятия'}).waitFor();await shot('10-event-cards');await mobileCheck('events');
  await b('Календарь').click();await b('Импорт анонсов').click();await page.getByRole('heading',{name:'Импорт анонсов'}).waitFor();await ready();
  await page.getByLabel('Ссылка на публичный пост').fill('https://t.me/atlas_demo_test/123');
@@ -64,7 +64,7 @@ try{
  await b('Проверить CSV').click();await page.getByText('2 корректных по формату · 1 на проверке · 0 с ошибками').waitFor();
  await page.getByRole('checkbox',{name:/Проверил источники/}).check();await b('Импортировать CSV').click();await page.getByText('Добавлено: 2 · дубликаты: 0 · отклонено: 0').waitFor();
  assert.equal((await (await context.request.get(base+'/api/catalog')).json()).length,3);await shot('13-csv-import');
- await b('Обзор').click();await b('Создать мероприятие').click();await b('Заполнить пример').click();await b('Мои источники').click();
+ await b('Планирование').click();await b('Создать мероприятие').click();await b('Заполнить пример').click();await b('Мои источники').click();
  await b('Подобрать даты').click();await page.getByRole('heading',{name:'Когда лучше провести мероприятие?'}).waitFor();await ready();
  const importedPlans=await (await context.request.get(base+'/api/plans')).json();
  const importedPlan=importedPlans.find(x=>x.recommendations.sourceMode==='imported');

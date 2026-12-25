@@ -144,3 +144,35 @@ class CampaignTests(unittest.TestCase):
         p["start"]=str(date.fromisoformat(p["start"])+timedelta(days=2));p=self.save(p);self.assertTrue(p["warnings"])
         p["placements"].append(dict(id="past",channelId="ch0",date="2000-01-01",text="",status="draft",proof="",reason=""))
         self.assertEqual(self.a.post("/api/campaigns",json=p).status_code,400)
+
+    def test_channel_sum_and_export(self):
+        import csv
+        p=sample()
+        p.pop("description")
+        p["goal"]=100
+        p["demoPreviewUrl"]="https://dod.com/reg"
+        p["channels"][1]["type"]="vk"
+        p["placements"].append(dict(p["placements"][0],id="second"))
+        p=self.save(p)
+        self.assertEqual(p["goal"],100)
+        cid=p["campaignId"]
+        base=f"/api/campaigns/{cid}/results"
+        for post,n in zip(p["placements"],[2,3,0,2]):
+            self.assertTrue(post["illustrativeTarget"].startswith("https://dod.com/reg?"))
+            for _ in range(n):
+                response=self.b.get("/r/"+post["code"]+"?url=https://example.com",
+                    headers={"user-agent":"Mozilla/5.0 Telegram-Android"},follow_redirects=False)
+                self.assertEqual(response.headers["location"],"/register?code="+post["code"])
+        self.assertEqual(self.a.get(base).json()["clicks"],7)
+        advice=self.a.post("/api/advice",json={"campaignId":cid}).json()
+        self.assertIn("Office — 4 из 7",advice["message"])
+        self.assertIn("различается",advice["message"])
+        def export(query):
+            data=self.a.get(base+".csv"+query).text
+            return list(csv.reader(io.StringIO(data)))[1:]
+        self.assertEqual(export("")[0][0],"Office")
+        self.assertEqual(sum(int(row[4]) for row in export("?start=2099-01-01")),0)
+        self.assertEqual(self.b.get(base+".csv").status_code,404)
+        for flag in [True,False]:
+            self.a.post("/api/archive",json={"campaignId":cid,"archived":flag})
+        self.assertEqual(self.a.get(base).json()["clicks"],7)

@@ -1,3 +1,39 @@
+# FORIatlas · аналитика продвижения · v0.6.4
+
+[Публичное демо](https://foriatlas.onrender.com) — после проверки развёртывания. Рабочая ветка: `forik/mvp-v0.3`.
+
+Исходник forik/mvp-v0.3, d93a408f396e27de7e7ce0f3fdf9b4f1b8fe3e74. Ветка forik/atlas-workspace продолжает forik/atlas-insights (4321407).
+
+## Запуск в macOS или Linux
+
+Установите Python 3.12 и Node 24 с npm. В корне распакованного проекта выполните
+
+```sh
+sh backend/scripts/start-campaign-local.sh
+```
+
+Перейдите на http://127.0.0.1:18127. Для первой установки нужен интернет. SQLite и секрет сессии создаются в .local. Сервер слушает только этот компьютер. Для проверки локальной модели при запущенном Ollama и установленной qwen3:1.7b задайте перед командой ATLAS_AI_PROVIDER=ollama ATLAS_MODEL=qwen3:1.7b. Без этого работают правила. Лимиты локального скрипта 5 обращений на сессию и 20 суммарно за сутки.
+
+## Проверка
+
+«Попробовать демо» → «Получить ссылки». Откройте первую ссылку трижды, подтвердите одну регистрацию, откройте вторую один раз. В результатах ожидаются 4 перехода, доли 75%, 25%, 0% и одна тестовая регистрация. «Повторить размещение» → «Сохранить» создаёт ещё одну ссылку.
+
+В демо любой указанный адрес служит только примером UTM. Ссылки localhost работают лишь на том же компьютере. Архив доступен в списке кампаний. При смене формы статистика размещения включает старые версии. Регистрации внешних форм неизвестны. Подсчёт повторных кликов и приблизительная фильтрация ботов не измеряют число людей.
+
+Для повторения проверки при работающем сервере установите Chrome и выполните в другом терминале
+
+```sh
+.venv/bin/python -m pip install httpx
+PYTHONPATH=backend/app .venv/bin/python -m unittest discover -s backend/tests
+npm install --prefix .local/check playwright
+export PLAYWRIGHT_MODULE="$PWD/.local/check/node_modules/playwright"
+export TEST_BASE=http://127.0.0.1:18127
+node backend/tests/trend.mjs
+for test in campaign archive mvp quick_demo insights; do node backend/tests/browser_$test.mjs || exit 1; done
+```
+
+## Архив инструкций предыдущих версий
+
 # FORIatlas MVP v0.3
 
 [Current setup and acceptance](docs/MVP-v0.3.md). Run `./backend/scripts/start-mvp.sh` (Node 24/npm, Python 3.12). The text below documents the historical local v0.2 implementation; do not expose that old server.
