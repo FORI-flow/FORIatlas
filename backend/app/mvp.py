@@ -223,7 +223,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.6.5","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.6.6","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -598,4 +598,4 @@ if (DIST/"assets").is_dir():
 def frontend(path:str):
     require(not path.startswith(("api/","r/","assets/")),"Не найдено",404)
     require((DIST/"index.html").is_file(),"Сначала соберите frontend",503)
-    return FileResponse(DIST/"index.html")
+    return FileResponse(DIST/"index.html",headers={"Cache-Control":"no-store, max-age=0, must-revalidate"})

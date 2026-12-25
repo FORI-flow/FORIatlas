@@ -13,6 +13,16 @@ class MVPTests(unittest.TestCase):
         data=patch.dict(os.environ,{"ATLAS_EVENTS":str(Path(self.temp.name)/"empty.json")});data.start();self.addCleanup(data.stop)
         self.a=TestClient(mvp.app);self.b=TestClient(mvp.app)
         self.a.get("/api/session");self.b.get("/api/session")
+    def test_frontend_entrypoint_not_cached(self):
+        with tempfile.TemporaryDirectory() as dist:
+            index=Path(dist)/"index.html"
+            index.write_text("<html>test entry</html>")
+            with patch.object(mvp,"DIST",Path(dist)):
+                for path in ("/", "/?v=0.6.6", "/register?code=test"):
+                    response=self.a.get(path)
+                    self.assertEqual(response.status_code,200)
+                    self.assertIn("no-store",response.headers.get("Cache-Control",""))
+                    self.assertIn("test entry",response.text)
     def test_scenario(self):
         params={"eventType":"Семинар","title":"Пицца-питч МФТИ","topic":"Технологическое предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","cost":0,"availableDates":["2027-01-21","2027-01-25","2027-01-28"]}],"constraints":{"excludedDates":[]},"goal":"50"}
         r=self.a.post("/api/plan",json=params);self.assertEqual(r.status_code,200,r.text);rec=r.json()
