@@ -1019,52 +1019,23 @@ export default function CampaignWorkspace({
       </button>
     </section>
   );
+  const rateFor=(x:Results)=>x.signups!==null&&x.clicks>0?x.signups/x.clicks*100:null;
+  const fmtCount=(n:number|null)=>n===null?"—":n.toLocaleString("ru-RU");
+  const dateLabel=(v:string)=>v.split("-").reverse().join(".");
+  const deltaLabel=(now:number|null,before:number|null)=>now===null||before===null?null:(now-before>0?"+":"")+fmtCount(now-before);
+  const overviewStart=item?[item.start,all?.days[0]?.date].filter((x):x is string=>!!x).sort()[0]:today;
+  const nextTask=tasks.filter(t=>!t.done).sort((a,b)=>a.due.localeCompare(b.due))[0];
   const overview = item && all && (
-    <section>
-      <div className="row">
-        <h2>За всё время</h2>
-        <small>Набор до {item.end}</small>
-      </div>
-      <div className="deskstats">
-        <div>
-          Переходы<b>{all.clicks}</b>
-        </div>
-        <div>
-          Регистрации
-          <b>
-            {all.signups ?? "Нет данных"}
-            {item.goal ? " / " + item.goal : ""}
-          </b>
-        </div>
-        <div>
-          Размещения<b>{all.placements}</b>
-        </div>
-      </div>
-{all.clicks>0&&<div className="leaders"><h2>Переходы по каналам</h2>{item.channels.map(ch=>({...ch,n:all.rows.filter(r=>r.channelId===ch.id).reduce((n,r)=>n+r.clicks,0)})).sort((a,b)=>b.n-a.n).slice(0,5).map(ch=><button key={ch.id} disabled={busy||dirty} onClick={()=>run(async()=>{await fetchResults(item,"","",ch.id);setChannel(ch.id);setPane("Аналитика");setMetric("clicks")})}><span>{ch.name}</span><progress max={all.clicks} value={ch.n}/><b>{ch.n} · {Math.round(1000*ch.n/all.clicks)/10}%</b></button>)}</div>}
-      {item.goal && (
-        <>
-          {all.signups!=null&&<progress max={item.goal} value={all.signups} />}
-          <p>{pace}</p>
-        </>
-      )}
-      <p>
-        {!all.placements
-          ? "Добавьте канал для отслеживания переходов."
-          : !all.clicks
-            ? "Скопируйте ссылку и проверьте публикацию."
-            : "Сравните доли переходов по каналам и отдельным публикациям."}
-      </p>
-      <button
-        className="primary"
-        onClick={() => navigate(all.clicks ? "Аналитика" : "Продвижение")}
-      >
-        {!all.placements
-          ? "Создать первую ссылку"
-          : all.clicks
-            ? "Сравнить каналы"
-            : "Открыть ссылки"}
-      </button>
-    </section>
+    <div className="overview-dashboard">
+      <div className="overview-heading"><div><h2>{item.title}</h2><p>{item.eventDate?"Мероприятие · "+dateLabel(item.eventDate):"Дата мероприятия пока не указана"}{item.venue?" · "+item.venue:""}</p></div><button className="primary" onClick={()=>navigate("Продвижение")}>{all.placements?"Управлять размещениями":"Создать первую ссылку"}</button></div>
+      <section className="overview-panel"><div className="analytics-panel-head"><h2>Результаты продвижения</h2><small>За всё время · МСК</small></div>
+      <div className="analytics-kpis overview-kpis"><div className="analytics-kpi"><span>Переходы</span><strong>{fmtCount(all.clicks)}</strong><small>По отдельным ссылкам</small></div><div className="analytics-kpi"><span>Регистрации {demo?"· тестовые":""}</span><strong>{fmtCount(all.signups)}</strong><small>{all.signups===null?"Нет подтверждённых данных":item.goal?"Цель: "+fmtCount(item.goal):"Подтверждённые заявки"}</small></div><div className="analytics-kpi"><span>Конверсия</span><strong>{pct(rateFor(all)===null?null:Math.round(rateFor(all)!*10)/10)}</strong><small>Регистрации / переходы</small></div><div className="analytics-kpi"><span>Размещения</span><strong>{fmtCount(all.placements)}</strong><small>Отдельные публикации</small></div></div>
+      {all.placements>0&&<Trend metric="Переходы" days={all.days} from={overviewStart>today?today:overviewStart} to={today}/>}
+      {!all.placements&&<div className="overview-empty">Добавьте канал и получите ссылку. Здесь появится статистика реального продвижения.</div>}
+      </section>
+      <div className="overview-detail-grid"><section className="overview-channels"><div className="analytics-panel-head"><h2>Источники переходов</h2><button className="analytics-link" onClick={()=>navigate("Аналитика")}>Все каналы <ArrowRight size={14}/></button></div>{all.clicks>0?<div className="leaders">{item.channels.map(ch=>({...ch,n:all.rows.filter(r=>r.channelId===ch.id).reduce((n,r)=>n+r.clicks,0)})).sort((a,b)=>b.n-a.n).slice(0,5).map(ch=><button key={ch.id} disabled={busy||dirty} onClick={()=>run(async()=>{await fetchResults(item,"","",ch.id);setChannel(ch.id);setPane("Аналитика");setMetric("clicks")})}><span>{ch.name}</span><progress max={all.clicks} value={ch.n}/><b>{fmtCount(ch.n)} · {(Math.round(1000*ch.n/all.clicks)/10).toLocaleString("ru-RU")}% </b></button>)}</div>:<p className="overview-empty">Переходов ещё нет. Скопируйте ссылки в публикации и проверяйте результаты.</p>}</section>
+      <section className="overview-goal"><div className="analytics-panel-head"><h2>Цель и подготовка</h2><button className="analytics-link" onClick={()=>navigate("Планирование")}>План <ArrowRight size={14}/></button></div>{item.goal?<><div className="goal-number"><strong>{fmtCount(all.signups)}</strong><span> / {fmtCount(item.goal)} регистраций</span></div>{all.signups!==null&&<progress max={item.goal} value={Math.min(all.signups,item.goal)}/>}<p>{pace}</p></>:<><p>Цель регистраций не задана.</p><button className="analytics-link" onClick={()=>navigate("Настройки")}>Указать цель</button></>}<div className="next-task"><span>Следующее действие</span><b>{nextTask?.title||"Нет незавершённых задач"}</b>{nextTask&&<small>Срок: {nextTask.due}</small>}</div></section></div>
+    </div>
   );
   type Message={q:string;a:string;mode:string;period:string}
   const [threads,setThreads]=useState<Record<string,Message[]>>({})
@@ -1874,24 +1845,8 @@ export default function CampaignWorkspace({
                       : "Время московское"}
                   </small>
                 </section>
-                <section className="report">
-                  <div className="campaign-metrics">
-                    <section>
-                      <small>Переходы</small>
-                      <h2>{result.clicks}</h2>
-                    </section>
-                    <section>
-                      <small>Регистрации {demo ? "· тестовые" : ""}</small>
-                      <h2>{result.signups ?? "Нет данных"}</h2>
-                      {item.goal && (
-                        <small>Цель мероприятия: {item.goal}</small>
-                      )}
-                    </section>
-                    <section>
-                      <small>Размещения</small>
-                      <h2>{result.placements}</h2>
-                    </section>
-                  </div>
+                <section className="report analytics-report">
+                  <div className="analytics-kpis campaign-metrics"><div className="analytics-kpi"><span>Переходы</span><strong>{fmtCount(result.clicks)}</strong><small>{past&&deltaLabel(result.clicks,past.stats.clicks)!==null?<><b className="kpi-delta">{deltaLabel(result.clicks,past.stats.clicks)}</b> к пред. периоду</>:"По отдельным ссылкам"}</small></div><div className="analytics-kpi"><span>Регистрации {demo?"· тестовые":""}</span><strong>{fmtCount(result.signups)}</strong><small>{result.signups===null?"Нет подтверждённых данных":past&&deltaLabel(result.signups,past.stats.signups)!==null?<><b className="kpi-delta">{deltaLabel(result.signups,past.stats.signups)}</b> к пред. периоду</>:"Подтверждённые заявки"}</small></div><div className="analytics-kpi"><span>Конверсия</span><strong>{pct(rateFor(result)===null?null:Math.round(rateFor(result)!*10)/10)}</strong><small>Регистрации / переходы</small></div><div className="analytics-kpi"><span>Размещения</span><strong>{fmtCount(result.placements)}</strong><small>В выбранном отчёте</small></div></div>
                   <div className="metric-switch">
                     <div>
                       <button
@@ -1935,9 +1890,9 @@ export default function CampaignWorkspace({
                         {shownCount > baseline ? "+" : ""}
                         {shownCount - baseline}
                       </b>{" "}
-                      · {shownCount} за {firstDay} — {lastDay} ·{" "}
+                      · {shownCount} за {dateLabel(firstDay)} – {dateLabel(lastDay)} ·{" "}
                       <span>
-                        {baseline} за {past.from} — {past.to}
+                        {baseline} за {dateLabel(past.from)} – {dateLabel(past.to)}
                       </span>
                       <small>
                         {past.from < item.start
@@ -1953,7 +1908,8 @@ export default function CampaignWorkspace({
                     <button onClick={() => navigate("Продвижение")}>
                       Создать первую ссылку
                     </button>
-                  ) : shownDays.length || past ? (
+                  ) : (
+                    <>
                     <Trend
                       metric={
                         comparingRegistrations ? "Регистрации" : "Переходы"
@@ -1962,7 +1918,7 @@ export default function CampaignWorkspace({
                       from={firstDay}
                       to={lastDay}
                       previous={
-                        past
+                        past && (!comparingRegistrations || past.stats.signups!==null)
                           ? {
                               ...past,
                               days: comparingRegistrations
@@ -1972,17 +1928,14 @@ export default function CampaignWorkspace({
                           : undefined
                       }
                     />
-                  ) : (
-                    <p>
-                      {comparingRegistrations
-                        ? "За этот период регистраций нет."
-                        : "Переходов пока нет. Скопируйте отдельные ссылки и разместите материалы."}
-                    </p>
+                    {past&&comparingRegistrations&&past.stats.signups===null&&<p className="chart-zero-note">За предыдущий период нет подтверждённых данных о регистрациях.</p>}
+                    {!shownDays.length&&<p className="chart-zero-note">{comparingRegistrations?"За этот период регистраций нет.":"Переходов пока нет. Скопируйте отдельные ссылки и разместите материалы."}</p>}
+                    </>
                   )}
                 </section>
                 <section className="sources">
                   <div className="row">
-                    <h2>Каналы</h2>{" "}
+                    <h2>Источники трафика</h2>{" "}
                     <label>
                       <select
                         aria-label="Сортировка"

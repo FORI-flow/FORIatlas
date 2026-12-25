@@ -188,7 +188,8 @@ try {
     4,
   );
   await b("7 дней").click();
-  await page.locator(".column").first().waitFor();
+  await page.waitForFunction(()=>document.querySelectorAll(".column").length===7);
+  await ready();
   assert.equal(await page.locator(".column").count(), 7);
   assert.deepEqual(
     await page
@@ -200,6 +201,11 @@ try {
       ),
     [0, 0, 0, 0, 0, 0, 4],
   );
+  assert.equal(await page.locator(".chart-current-line").count(),1);
+  await b("Столбчатый график").click();
+  assert.equal(await page.locator(".chart-current-bar").count(),7);
+  await shot("04-results-bars");
+  await b("Линейный график").click();
   await shot("04-results");
   await mobile("04-results");
   await b("Регистрации").click();
@@ -207,6 +213,7 @@ try {
   await page.locator(".delta").waitFor();
   assert.ok((await page.locator(".delta").innerText()).includes("+1"));
   assert.equal(await page.locator(".past").count(), 7);
+  assert.equal(await page.locator(".chart-prior-line").count(),1);
   await page.locator(".column").last().hover();
   assert.match(await page.locator(".trend-key").innerText(), /· 1 .*· 0/);
   await b("ИИ-помощник").click();

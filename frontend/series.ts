@@ -27,3 +27,13 @@ export function series(days: Day[], from: string, to: string) {
   }
   return bars;
 }
+
+/** Integer grid ticks: no invented fractional visits. */
+export function axisTicks(maximum: number): number[] {
+  const max = Math.max(0, Math.ceil(Number.isFinite(maximum) ? maximum : 0));
+  if (max <= 4) return Array.from({length:Math.max(1,max)+1},(_,i)=>i);
+  const target=max/4, order=10**Math.floor(Math.log10(target));
+  const step=Math.max(1,Math.ceil(([1,2,2.5,5,10].find(n=>n*order>=target)||10)*order));
+  const count=Math.ceil(max/step);
+  return Array.from({length:count+1},(_,i)=>i*step);
+}

@@ -22,3 +22,10 @@ for (const length of [1, 2, 7, 30, 31, 32, 90, 365, 731]) {
     );
 }
 console.log("9 intervals passed");
+
+import { axisTicks } from "../../frontend/series.ts";
+for (const n of [0,1,2,3,7,18,99,1250,97000,10000000]) {
+  const t=axisTicks(n);assert.equal(t[0],0);assert.ok(t.at(-1)>=n);assert.ok(t.length<=6);assert.ok(t.every(Number.isInteger));
+  assert.ok(t.slice(1).every((v,i)=>v>t[i]));
+}
+console.log("10 integer axis checks passed");

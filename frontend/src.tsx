@@ -16,6 +16,7 @@ import "@fontsource-variable/inter";
 import "./style.css";
 import "./workspace.css";
 import "./tools.css";
+import "./analytics.css";
 import CampaignWorkspace from "./campaigns";
 declare const __DEMO__: boolean;
 const demo = __DEMO__,
