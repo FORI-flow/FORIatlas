@@ -1,5 +1,7 @@
+import "./desk.css";
 import Trend from "./Trend";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Plus,
   RefreshCw,
@@ -16,6 +18,7 @@ import {
   Send,
   ChevronLeft,
   ExternalLink,
+  X, ArrowUp, LayoutDashboard, Settings, ListChecks, Megaphone, ChevronDown, MessageCircle, PanelRightClose,
 } from "lucide-react";
 const kinds = {
   telegram: "Telegram",
@@ -89,6 +92,9 @@ type Results = {
   timezone: string;
 };
 type Campaign = {
+  eventDate?: string;
+  venue?: string;
+  tasks?: { title: string; due: string; done: boolean }[];
   campaignId: string;
   goal?: number | null;
   title: string;
@@ -254,6 +260,7 @@ const freshPlacement = (
   reason,
 });
 export default function CampaignWorkspace({
+  legacy,
   screen,
   demo,
   directory,
@@ -263,6 +270,13 @@ export default function CampaignWorkspace({
   onList,
   onArchiveChange,
 }: {
+  legacy: {
+    id: string;
+    title: string;
+    date?: string;
+    open: () => void;
+    archive: () => void;
+  }[];
   screen: number;
   demo: boolean;
   directory: Directory[];
@@ -278,7 +292,7 @@ export default function CampaignWorkspace({
 
   const [archives, setArchives] = useState<Archive[]>([]);
   const [list, setList] = useState<Campaign[]>([]),
-    [draft, setDraft] = useState<Campaign | null>(null),
+    [drafts,setDrafts]=useState<Campaign[]>([]),
     [item, setItem] = useState<Campaign | null>(null);
   const [view, setView] = useState<"list" | "edit" | "results">("list"),
     [busy, setBusy] = useState(false),
@@ -340,11 +354,11 @@ export default function CampaignWorkspace({
     run(async () => {
       const [l, d, a] = await Promise.all([
         req("campaigns"),
-        req("campaigns/draft"),
+        req("campaigns/drafts"),
         req("archives"),
       ]);
       setList(l);
-      setDraft(d);
+      setDrafts(d);
       if (seed && screen === 11) {
         const p = create(),
           channelId = id();
@@ -366,23 +380,17 @@ export default function CampaignWorkspace({
         p.placements = [
           freshPlacement(channelId, p.start, "Первое размещение"),
         ];
-        if (
-          !d ||
-          window.confirm(
-            "Заменить текущий черновик новой кампанией с выбранным каналом?",
-          )
-        )
-          begin(p, true);
+        begin(p,true);
       }
       setArchives(a);
-      if (screen === 12 && l.length && view === "list") {
-        const first =
-          l.find((c: Campaign) => c.start <= today && c.end >= today) || l[0];
-        await fetchResults(first, "", "");
-        setFrom("");
-        setTo("");
-        setItem(first);
+      const saved = l.find(
+        (x: Campaign) => x.campaignId === sessionStorage.getItem("desk"),
+      );
+      if (saved && !seed) {
+        await fetchResults(saved, "", "");
+        setItem(saved);
         setView("results");
+        setPane("Обзор");
       }
     });
   useEffect(() => {
@@ -399,7 +407,7 @@ export default function CampaignWorkspace({
         .then(() => req("campaigns/draft", snapshot))
         .then(() => {
           if (!active) return;
-          setDraft(snapshot);
+
           setNote("Черновик сохранён");
         })
         .catch((e) => {
@@ -447,6 +455,7 @@ export default function CampaignWorkspace({
     setEvidence("");
     setContact("");
     setLinks(!!p.version);
+    setPane(p.version ? "Продвижение" : "Настройки");
     setItem(field(p));
     setView("edit");
     setDirty(resumed || (!p.version && !!p.title));
@@ -464,12 +473,8 @@ export default function CampaignWorkspace({
       window.scrollTo(0, 0);
       return;
     }
-    if (
-      !item.title.trim() ||
-      !item.audience.trim() ||
-      !item.placements.length
-    ) {
-      setError("Укажите название, аудиторию и добавьте канал.");
+    if (!item.title.trim() || !item.audience.trim()) {
+      setError("Укажите название и аудиторию.");
       window.scrollTo(0, 0);
       return;
     }
@@ -494,16 +499,31 @@ export default function CampaignWorkspace({
         confirmUtm: confirmed,
       });
       setItem(field(out));
-      setLinks(true);
+      const nextPane=item.version ? pane : out.placements.length ? "Продвижение" : "Обзор";
+      setLinks(nextPane === "Продвижение");
+      setPane(nextPane);
+      setView(nextPane === "Обзор" ? "results" : "edit");
+      setChannel("");
+      setFrom("");
+      setTo("");
+      setAppliedFrom("");
+      setAppliedTo("");
+      setPast(null);
+      setResult(out.summary!);
+      sessionStorage.setItem("desk", out.campaignId);
       window.scrollTo(0, 0);
-      setDraft(null);
+      setDrafts(old=>old.filter(x=>x.campaignId!==out.campaignId));
       setDirty(false);
       setPreview(null);
       setList((old) => [
         out,
         ...old.filter((x) => x.campaignId !== out.campaignId),
       ]);
-      setNote("План сохранён. У каждого размещения своя ссылка.");
+      setNote(
+        !out.placements.length
+          ? "Мероприятие сохранено"
+          : "План сохранён. У каждого размещения своя ссылка.",
+      );
     });
   };
   const goList = async () => {
@@ -513,21 +533,24 @@ export default function CampaignWorkspace({
       try {
         const d = field(item);
         await req("campaigns/draft", d);
-        setDraft(d);
+
       } catch {
         setError("Черновик не сохранился. Останьтесь на странице.");
         return;
       }
     }
+    sessionStorage.removeItem("desk");
     onList();
   };
-  const fetchResults = async (p: Campaign, a = from, b = to) => {
+  const fetchResults = async (p: Campaign, a = from, b = to, key = channel) => {
     const res: Results = await req(
       "campaigns/" +
         p.campaignId +
         "/results?" +
-        new URLSearchParams({ start: a, end: b }),
+        new URLSearchParams({ start: a, end: b, channel: key }),
     );
+    const total=!a&&!b&&!key?res:await req("campaigns/"+p.campaignId+"/results");
+    setList(old=>old.map(x=>x.campaignId===p.campaignId?{...x,summary:total}:x))
     setFrom(a);
     setTo(b);
     setResult(res);
@@ -540,7 +563,7 @@ export default function CampaignWorkspace({
     setAppliedTo(b);
     setAdvice(null);
   };
-  const openResults = (p: Campaign) =>
+  const openResults = (p: Campaign, target = "Аналитика") =>
     run(async () => {
       if (dirty && view === "edit") {
         setNote("Сначала сохраните изменения.");
@@ -548,12 +571,16 @@ export default function CampaignWorkspace({
       }
       setNote("");
       if (p.campaignId !== item?.campaignId) {
-        await fetchResults(p, "", "");
+        await fetchResults(p,"","","");
+        setChannel("");setPost("");setTask("");setDue(today);typeQuestion("");setChatError("");setPendingQuestion("");setShowPrompts(false);setMetric("clicks");setSort("clicks");setContact("");setEvidence("");setKind("telegram");
       } else await fetchResults(p, appliedFrom, appliedTo);
       setName("");
       setReviews({});
       setPreview(null);
       setPublicAI(false);
+      setDirectoryQuery("");setDirectoryType("all");
+      setPane(target);
+      sessionStorage.setItem("desk", p.campaignId);
       setItem(field(p));
       setView("results");
       window.scrollTo(0, 0);
@@ -647,22 +674,22 @@ export default function CampaignWorkspace({
     if (locked.current) return;
     if (
       !window.confirm(
-        "Убрать кампанию в архив? Ссылки и статистика сохранятся.",
+        "Убрать мероприятие в архив? Ссылки и статистика сохранятся.",
       )
     )
       return;
     run(async () => {
       await req("archive", { campaignId: id, archived: true });
       setList(await req("campaigns"));
-      setArchives(await req("archives"));
-      setNote("Кампания в архиве. Можно восстановить.");
+      setArchives(await req("archives"));setDrafts(await req("campaigns/drafts"));
+      setNote("Мероприятие в архиве. Можно восстановить.");
     });
   };
   const restoreCampaign = (a: Archive) =>
     run(async () => {
       await req("archive", { campaignId: a.campaignId, archived: false });
       setList(await req("campaigns"));
-      setArchives(await req("archives"));
+      setArchives(await req("archives"));setDrafts(await req("campaigns/drafts"));
       setNote("Восстановлено.");
       if (a.kind === "event") onArchiveChange();
     });
@@ -670,6 +697,7 @@ export default function CampaignWorkspace({
     new URLSearchParams({
       start: appliedFrom,
       end: appliedTo,
+      channel,
       sort,
     }).toString();
   const totals = new Map<string, number>();
@@ -724,64 +752,453 @@ export default function CampaignWorkspace({
         "campaigns/" +
           item.campaignId +
           "/results?" +
-          new URLSearchParams({ start, end }),
+          new URLSearchParams({ start, end, channel }),
       );
       setPast({ stats, from: start, to: end });
     });
+  const [query, setQuery] = useState(""),
+    [filter, setFilter] = useState("Все статусы"),
+    [channel, setChannel] = useState(""),
+    [pane, setPane] = useState("Обзор"),
+    [drawer, toggle] = useState(false),
+    [question, typeQuestion] = useState(""),
+    [task, setTask] = useState(""),
+    [due, setDue] = useState(today),
+    [post, setPost] = useState("");
+  const [pendingQuestion,setPendingQuestion]=useState("");
+  const [chatError,setChatError]=useState("");
+  const [showPrompts,setShowPrompts]=useState(false);
+  const [directoryQuery,setDirectoryQuery]=useState("");
+  const [directoryType,setDirectoryType]=useState("all");
+  const [expanded,setExpanded]=useState(false);
+  const chatInput=useRef<HTMLTextAreaElement>(null);
+  const navSlot=document.getElementById("desk-nav-slot"), eventSlot=document.getElementById("desk-event-slot"), assistantSlot=document.getElementById("desk-assistant-slot");
+  useEffect(()=>{if(!drawer)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape"){toggle(false);setExpanded(false)}};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[drawer]);
+  const records = [
+    ...list.map((p) => ({
+      id: p.campaignId,
+      title: p.title,
+      date: p.eventDate,
+      status:
+        p.end < today ? "Завершено" : p.start > today ? "Скоро" : "Идёт набор",
+      stats: p.summary,
+      open: () => openResults(p, "Обзор"),
+      archive: () => archiveCampaign(p.campaignId),
+    })),
+    ...legacy.filter(x=>!list.some(p=>p.campaignId===x.id)).map((x) => ({ ...x, status: "План", stats: undefined, open:()=>{
+      if(!window.confirm("Перенести сохранённый план в новый кабинет? Дата, задачи, существующие ссылки и статистика сохранятся. Исходная запись останется в резервной копии."))return;
+      run(async()=>{try{const p:Campaign=await req("campaigns/"+x.id+"/convert",{confirmed:true});setList(old=>[p,...old.filter(a=>a.campaignId!==p.campaignId)]);setItem(field(p));await fetchResults(p,"","","");setPane("Обзор");setView("results");setDirty(false);sessionStorage.setItem("desk",p.campaignId);setNote("План перенесён. Существующие ссылки сохранены.");}catch(e){setError((e instanceof Error?e.message:"Не удалось перенести")+". Исходный план сохранён.");}})
+    }, legacyOpen:x.open })),
+  ].filter(
+    (x) =>
+      (filter === "Все статусы" || filter === x.status) &&
+      x.title.toLowerCase().includes(query.toLowerCase()),
+  );
+  const channelsForm = item && (
+    <section>
+      <h2>Каналы продвижения</h2>
+      <p>Первое размещение добавится вместе с каналом.</p>
+      <div className="row presets">
+        {(
+          ["Telegram клуба", "Канал партнёра", "Рассылка вуза", "VK"] as const
+        ).map((label, i) => (
+          <button
+            key={label}
+            disabled={item.channels.some((c) => c.name === label)}
+            onClick={() =>
+              addChannel({
+                id: id(),
+                type: i === 2 ? "email" : i === 3 ? "vk" : "telegram",
+                name: label,
+                contact: "",
+                evidence: "",
+              })
+            }
+          >
+            <Plus size={14} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <details className="custom">
+        <summary>Свой канал</summary>
+        <div className="campaign-fields">
+          <label>
+            Тип
+            <select
+              aria-label="Тип"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as Kind)}
+            >
+              {Object.entries(kinds).map(([v, n]) => (
+                <option key={v} value={v}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Название канала
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Telegram Офиса"
+            />
+          </label>
+          <label>
+            Контакт или URL (необязательно)
+            <input
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+            />
+          </label>
+          <label>
+            Основание выбора (необязательно)
+            <input
+              value={evidence}
+              onChange={(e) => setEvidence(e.target.value)}
+            />
+          </label>
+        </div>
+        <button onClick={() => addChannel()}>
+          <Plus size={16} />
+          Добавить канал
+        </button>
+      </details>
+      <div className="channel-chips">
+        {item.channels.map((ch) => (
+          <div key={ch.id}>
+            <b>{ch.name}</b>
+            <small>{kinds[ch.type]}</small>
+            {ch.evidence && (
+              <small>
+                Основание: {ch.evidence}. Требуется подтверждение соответствия
+                аудитории.
+              </small>
+            )}
+            {!item.placements.some((x) => x.channelId === ch.id && x.link) && (
+              <button
+                onClick={() =>
+                  edit({
+                    channels: item.channels.filter((c) => c.id !== ch.id),
+                    placements: item.placements.filter(
+                      (x) => x.channelId !== ch.id,
+                    ),
+                  })
+                }
+              >
+                Убрать
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <details className="desk-directory">
+        <summary>Справочник каналов · добавить в «{item.title}»</summary>
+        <p>Потенциальные источники, не гарантированные рекламные площадки. Уточните условия размещения.</p>
+        <div className="deskbar"><input type="search" aria-label="Поиск каналов" placeholder="Поиск по названию или событию" value={directoryQuery} onChange={e=>setDirectoryQuery(e.target.value)}/><select aria-label="Тип источника" value={directoryType} onChange={e=>setDirectoryType(e.target.value)}><option value="all">Все типы</option><option value="telegram">Telegram</option><option value="vk">VK</option><option value="site">Сайты</option></select></div>
+        {Array.from(new Map(directory.filter(e=>e.review==="false").flatMap(e=>(e.channels||[]).filter(ch=>!!ch.url).map(ch=>[ch.url!,{ch,event:e.title,type:ch.url!.includes("t.me/")?"telegram":ch.url!.includes("vk.com/")?"vk":"site"}] as const))).values()).filter(({ch,event,type})=>(directoryType==="all"||directoryType===type)&&(ch.name+" "+event).toLowerCase().includes(directoryQuery.toLowerCase())).map(({ch,event,type})=><div className="line directory-candidate" key={ch.url}><div><b>{ch.name}</b><small>{event} · {kinds[type as Kind]}</small><a href={ch.url} target="_blank" rel="noreferrer">Источник ↗</a></div><button disabled={item.channels.some(x=>x.contact===ch.url)} onClick={()=>addChannel({id:id(),type:type as Kind,name:ch.name,contact:ch.url||"",evidence:ch.evidence||"Из справочника; размещение не подтверждено"})}>{item.channels.some(x=>x.contact===ch.url)?"Добавлено":"Добавить как канал"}</button></div>)}
+      </details>
+    </section>
+  );
+  const tasks = item?.tasks || [],
+    all =
+      list.find((p) => p.campaignId === item?.campaignId)?.summary || result;
+  const remain =
+    item?.goal && all?.signups != null
+      ? Math.max(0, item.goal - all.signups)
+      : null;
+  const days = item
+    ? 1 + (Date.parse(item.end) - Date.parse(today)) / 86400000
+    : 0;
+  const pace =
+    remain == null
+      ? "Укажите цель и подключите форму для учёта регистраций."
+      : !remain
+        ? "Цель достигнута."
+        : days > 0
+          ? "Осталось набрать " +
+            remain +
+            ". Нужно в среднем " +
+            Math.ceil(remain / days) +
+            " в день до конца набора. Это ориентир, не прогноз."
+          : "Набор завершён. До цели не хватило " + remain + ".";
+  function navigate(tab: string) {
+    if (!item) return;
+    if (tab === "Аналитика" || tab === "Обзор") return openResults(item, tab);
+    setPane(tab);
+    setLinks(tab === "Продвижение");
+    setView("edit");
+    setError("");
+    window.scrollTo(0, 0);
+  }
+  const planning = item && (
+    <section>
+      <div className="row">
+        <h2>
+          Подготовка · {tasks.filter((t) => t.done).length} из {tasks.length}
+        </h2>
+        <button
+          className="primary"
+          disabled={!dirty || busy}
+          onClick={() => save()}
+        >
+          Сохранить
+        </button>
+      </div>
+      <p>
+        {item.eventDate || "Дата пока не выбрана"} ·{" "}
+        {item.venue || "Площадка не указана"}
+      </p>
+      <form
+        className="deskbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (task.trim()) {
+            edit({
+              tasks: [...tasks, { title: task.trim(), due, done: false }],
+            });
+            setTask("");
+          }
+        }}
+      >
+        <input
+          required
+          placeholder="Новая задача"
+          value={task}
+          onChange={(e) => setTask(e.target.value)}
+        />
+        <input
+          aria-label="Срок"
+          type="date"
+          required
+          value={due}
+          onChange={(e) => setDue(e.target.value)}
+        />
+        <button>Добавить задачу</button>
+      </form>
+      {tasks.map((t, i) => (
+        <div className="line" key={i}>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={t.done}
+              onChange={() =>
+                edit({
+                  tasks: tasks.map((a) =>
+                    a === t ? { ...a, done: !a.done } : a,
+                  ),
+                })
+              }
+            />
+            {t.title}
+          </label>
+          <span>{t.due}</span>
+          <button onClick={() => edit({ tasks: tasks.filter((a) => a !== t) })}>
+            Удалить
+          </button>
+        </div>
+      ))}
+      <h2>Календарь рядом с датой мероприятия</h2>
+      {directory
+        .filter(
+          (x) =>
+            x.start &&
+            item.eventDate &&
+            Math.abs(Date.parse(x.start) - Date.parse(item.eventDate)) <=
+              259200000,
+        )
+        .map((x) => (
+          <p key={x.id}>
+            {x.start} · {x.title}{" "}
+            {x.review !== "false" ? "· проверить дату" : ""}
+          </p>
+        ))}
+      <button disabled={dirty} onClick={onCalendar}>
+        Весь календарь
+      </button>
+    </section>
+  );
+  const overview = item && all && (
+    <section>
+      <div className="row">
+        <h2>За всё время</h2>
+        <small>Набор до {item.end}</small>
+      </div>
+      <div className="deskstats">
+        <div>
+          Переходы<b>{all.clicks}</b>
+        </div>
+        <div>
+          Регистрации
+          <b>
+            {all.signups ?? "Нет данных"}
+            {item.goal ? " / " + item.goal : ""}
+          </b>
+        </div>
+        <div>
+          Размещения<b>{all.placements}</b>
+        </div>
+      </div>
+{all.clicks>0&&<div className="leaders"><h2>Переходы по каналам</h2>{item.channels.map(ch=>({...ch,n:all.rows.filter(r=>r.channelId===ch.id).reduce((n,r)=>n+r.clicks,0)})).sort((a,b)=>b.n-a.n).slice(0,5).map(ch=><button key={ch.id} disabled={busy||dirty} onClick={()=>run(async()=>{await fetchResults(item,"","",ch.id);setChannel(ch.id);setPane("Аналитика");setMetric("clicks")})}><span>{ch.name}</span><progress max={all.clicks} value={ch.n}/><b>{ch.n} · {Math.round(1000*ch.n/all.clicks)/10}%</b></button>)}</div>}
+      {item.goal && (
+        <>
+          {all.signups!=null&&<progress max={item.goal} value={all.signups} />}
+          <p>{pace}</p>
+        </>
+      )}
+      <p>
+        {!all.placements
+          ? "Добавьте канал для отслеживания переходов."
+          : !all.clicks
+            ? "Скопируйте ссылку и проверьте публикацию."
+            : "Сравните доли переходов по каналам и отдельным публикациям."}
+      </p>
+      <button
+        className="primary"
+        onClick={() => navigate(all.clicks ? "Аналитика" : "Продвижение")}
+      >
+        {!all.placements
+          ? "Создать первую ссылку"
+          : all.clicks
+            ? "Сравнить каналы"
+            : "Открыть ссылки"}
+      </button>
+    </section>
+  );
+  type Message={q:string;a:string;mode:string;period:string}
+  const [threads,setThreads]=useState<Record<string,Message[]>>({})
+  const threadId=item?.version?item.campaignId:""
+  const history=threads[threadId]||[]
+  useEffect(()=>{
+    if(!threadId)return
+    let active=true
+    req("campaigns/"+threadId+"/thread").then(data=>{
+      if(active)setThreads(old=>old[threadId]?old:{...old,[threadId]:data})
+    }).catch(()=>{if(active)setError("Не удалось загрузить переписку")})
+    return ()=>{active=false}
+  },[threadId])
+  const assistantFrom=pane==="Аналитика"?appliedFrom:"", assistantTo=pane==="Аналитика"?appliedTo:"", assistantChannel=pane==="Аналитика"?channel:"";
+  const period=(assistantFrom||assistantTo ? (assistantFrom||"Начало")+" — "+(assistantTo||"сегодня") : "Всё время")+" · "+(item?.channels.find(c=>c.id===assistantChannel)?.name||"Все каналы");
+  const ask = (q: string) =>
+    run(async () => {
+      if (!item || !threadId || !q.trim() || dirty) return;
+      setChatError("");setPendingQuestion(q.trim());typeQuestion("");setReviews({});
+      try {
+      let a = "",
+        mode = "rules";
+      if (/успе|цел|темп|сколько нужно/i.test(q)) a = pace;
+      else if (/задач|план|сегодня|дальше|следующ/i.test(q)) {
+        const next = tasks
+          .filter((t) => !t.done)
+          .sort((a, b) => a.due.localeCompare(b.due))[0];
+        a = next
+          ? "Ближайшая задача — " + next.title + " · " + next.due
+          : "Проверьте публикации и добавьте срок следующего размещения в план.";
+      } else if (/анонс|текст/i.test(q)) {
+        const x =
+          item.placements.find((x) => x.id === post) || item.placements[0];
+        if (!x) a = "Сначала добавьте канал и сохраните размещение.";
+        else {
+          const r = await req("materials", {
+            campaignId: item.campaignId,
+            placementId: x.id,
+            text: x.text,
+            public: publicAI,
+          });
+          mode = r.mode;
+          a = [r.message, r.fit, "Вариант по шаблону", r.suggestion].join("\n");
+          setReviews({ [x.id]: r });
+        }
+      } else if (/подход|аудитор|подбер/i.test(q)) {
+        const opts = directory
+          .filter((d) => d.review === "false")
+          .flatMap((d) => d.channels || []);
+        if (!opts.length)
+          a = "Нет проверенных источников. Добавьте канал вручную.";
+        else {
+          const r = await req("directory/shortlist", {
+            audience: item.audience.slice(0, 140),
+            keys: opts.slice(0, 50).map((c) => c.url || c.name),
+          });
+          mode = r.mode;
+          a =
+            "Для аудитории «" +
+            item.audience +
+            "» проверьте " +
+            r.keys
+              .map(
+                (k: string) => opts.find((c) => (c.url || c.name) === k)?.name,
+              )
+              .join(", ") +
+            ". Это гипотеза. Уточните условия перед размещением.";
+        }
+      } else if (!item.placements.length)
+        a = "Нет размещений. Создайте первую ссылку в разделе «Продвижение».";
+      else if (
+        /продвиж|канал|результ|переход|регистрац|лучше|эффектив|статист|сравн|работает|трафик|откуда|клик|почему|динамик|источник|посетител|публикац/i.test(
+          q,
+        )
+      ) {
+        const r = await req("advice", {
+          campaignId: item.campaignId,
+          start: assistantFrom,
+          end: assistantTo,
+          channel: assistantChannel,
+          useAI: true,
+          metric: /канал|переход/i.test(q) ? "clicks" : metric,
+          compareFrom: pane==="Аналитика"?past?.from:undefined,
+          compareTo: pane==="Аналитика"?past?.to:undefined,
+        });
+        mode = r.mode;
+        a = r.message;
+      } else
+        a =
+          "Я могу помочь со статистикой, темпом набора, задачами и анонсом выбранного мероприятия. Уточните, что именно нужно проверить.";
+      const updated=await req("campaigns/"+threadId+"/thread",{q,a,mode,period})
+      setThreads(old=>({...old,[threadId]:updated}))
+      typeQuestion("");
+      } catch(e) {setChatError(e instanceof Error ? e.message : "Не удалось получить ответ. Повторите вопрос.");typeQuestion(q);} finally {setPendingQuestion("");}
+    });
+  const prompts = [
+    "Как идёт продвижение?",
+    "Какой канал работает лучше и почему?",
+    "Успеваем набрать нужное количество участников?",
+    "Что сделать сегодня, чтобы улучшить результат?",
+    "Какие каналы подходят нашей аудитории?",
+    "Улучши текст анонса для Telegram",
+  ];
   const tabs = item && (
     <>
-      <div className="page-name">
-        <h1>{item.version ? item.title : "Новая кампания"}</h1>
-        {item.version && (
-          <small>
-            {new Date(item.start + "T12:00Z").toLocaleDateString("ru-RU")} —{" "}
-            {new Date(item.end + "T12:00Z").toLocaleDateString("ru-RU")}
-          </small>
-        )}
-      </div>
-      <div className={"atlas-tabs " + (dirty && links ? "pending" : "")}>
-        <button onClick={goList}>
-          <ChevronLeft size={16} />К списку
-        </button>
-        <button
-          hidden={!item.version}
-          aria-pressed={view === "edit" && !links}
-          onClick={() => {
-            setAdvice(null);
-            setView("edit");
-            setLinks(false);
-          }}
-        >
-          Настройка
-        </button>
-        <button
-          hidden={!item.version}
-          disabled={!item.version}
-          aria-pressed={view === "edit" && links}
-          onClick={() => {
-            setAdvice(null);
-            setView("edit");
-            setLinks(true);
-          }}
-        >
-          Ссылки и размещения
-        </button>
-        <button
-          hidden={!item.version}
-          disabled={!item.version || dirty || busy}
-          aria-pressed={view === "results"}
-          onClick={() => openResults(item)}
-        >
-          Результаты
-        </button>
-        {view === "edit" && links && dirty && (
-          <button className="primary" disabled={busy} onClick={() => save()}>
-            Сохранить
-          </button>
-        )}
-      </div>
+      {eventSlot && createPortal(<div className="desk-context"><button className="desk-back" aria-label="К списку" title="Мои мероприятия" disabled={busy} onClick={goList}><ChevronLeft size={17}/></button>{item.version&&list.length>1?<select className="eventSwitch" aria-label="Выбранное мероприятие" disabled={busy||dirty} value={item.campaignId} onChange={e=>{const target=list.find(x=>x.campaignId===e.target.value);if(target)openResults(target,pane==="Аналитика"?pane:"Обзор")}}>{list.map(x=><option key={x.campaignId} value={x.campaignId}>{x.campaignId===item.campaignId?item.title:x.title} · {x.eventDate||x.start}</option>)}</select>:<strong className="event-label">{item.title || "Новое мероприятие"}</strong>}</div>,eventSlot)}
+      {item.version && assistantSlot && createPortal(<button className="desk-assistant-trigger" aria-pressed={drawer} aria-expanded={drawer} onClick={()=>toggle(!drawer)}><span className="assistant-symbol"><Sparkles size={14}/></span><span className="assistant-trigger-label">ИИ-помощник</span></button>,assistantSlot)}
+      {item.version ? <>
+        {navSlot && createPortal(<div className="desk-context-nav"><div className="nav-caption">Мероприятие</div>{[["Обзор",LayoutDashboard],["Аналитика",BarChart3],["Продвижение",Megaphone],["Планирование",ListChecks],["Настройки",Settings]].map(([t,Icon])=>{const label=t as string;const Glyph=Icon as typeof LayoutDashboard;return <button key={label} className={pane===label?"active":""} aria-pressed={pane===label} disabled={busy||(dirty&&["Обзор","Аналитика"].includes(label))} onClick={()=>navigate(label)}><Glyph size={17}/>{label}</button>})}</div>,navSlot)}
+        <div className="desk-page-title"><h1>{pane}</h1>{links&&dirty&&<button className="primary" disabled={busy} onClick={()=>save()}>Сохранить</button>}</div>
+        <div className="atlas-tabs desk-mobile-tabs">{["Обзор","Аналитика","Продвижение","Планирование","Настройки"].map(t=><button key={t} disabled={busy||(dirty&&["Обзор","Аналитика"].includes(t))} aria-pressed={pane===t} onClick={()=>navigate(t)}>{t}</button>)}</div>
+      </> : <h1 className="new-event-title">Новое мероприятие</h1>}
+      {drawer && item.version && (
+        <div className={"assistantDesk"+(expanded?" assistant-expanded":"")} role="dialog" aria-label="ИИ-помощник">
+          <div className="assistant-top"><div className="assistant-head-actions"><button className="assistant-icon" title="Показать вопросы" aria-label="Показать вопросы" onClick={()=>setShowPrompts(!showPrompts)}><MessageCircle size={17}/></button></div><b>ИИ-помощник</b><div className="assistant-head-actions"><button className="assistant-icon expand-assistant" aria-label={expanded?"Уменьшить панель":"Расширить панель"} onClick={()=>setExpanded(!expanded)}><PanelRightClose size={17}/></button><button className="assistant-icon" aria-label="Закрыть" onClick={()=>{toggle(false);setExpanded(false)}}><X size={19}/></button></div></div>
+          <div className="assistant-context"><strong title={item.title}>{item.title}</strong><small>{pane} · {period}</small></div>
+          <div className="thread" ref={el=>{if(el)el.scrollTop=el.scrollHeight}}>
+            {!history.length&&!pendingQuestion&&<div className="assistant-welcome"><div className="assistant-orb"><Sparkles size={27}/></div><h3>Привет! Я ИИ-помощник Atlas</h3><span>Помогу понять статистику и выбрать следующий шаг по этому мероприятию.</span></div>}
+            {history.map((h,i)=><div className="assistant-turn" key={i}><div className="assistant-user"><span>{h.q}</span></div><div className="assistant-answer"><span className="assistant-mini"><Sparkles size={13}/></span><div><small>{h.period} · {h.mode==="ai"?"ИИ":"По правилам"}</small><p>{h.a}</p></div></div></div>)}
+            {pendingQuestion&&<div className="assistant-turn"><div className="assistant-user"><span>{pendingQuestion}</span></div><div className="assistant-thinking"><span className="assistant-mini"><Sparkles size={13}/></span>Анализирую данные…</div></div>}
+            {chatError&&<div className="assistant-error" role="alert">{chatError}</div>}
+          </div>
+          {Object.keys(reviews).length>0&&!pendingQuestion&&<div className="assistant-review-actions">{Object.entries(reviews).map(([pid,rev])=><button key={pid} disabled={busy||dirty} onClick={()=>{if(window.confirm("Применить предложенный текст к выбранному размещению? Публикация не будет отправлена автоматически.")){updatePlacement(pid,{text:rev.suggestion});navigate("Продвижение");toggle(false)}}}>Применить вариант анонса</button>)}</div>}
+          {(!history.length||showPrompts)&&!pendingQuestion&&<div className="assistant-suggestions"><small>С чего начнём?</small>{prompts.map(q=><button disabled={busy||dirty} key={q} onClick={()=>{setShowPrompts(false);ask(q)}}>{q}</button>)}</div>}
+          {dirty?<div className="assistant-hint">Сохраните изменения мероприятия, чтобы помощник анализировал актуальные данные.</div>:<form className="assistant-composer" onSubmit={e=>{e.preventDefault();ask(question)}}>
+            {!!item.placements.length&&<details className="assistant-options"><summary>Настроить анализ анонса</summary><select aria-label="Анонс для анализа" value={post} onChange={e=>setPost(e.target.value)}><option value="">Первый анонс</option>{item.placements.map((x,i)=><option key={x.id} value={x.id}>{i+1} · {item.channels.find(c=>c.id===x.channelId)?.name}</option>)}</select><label className="check"><input type="checkbox" checked={publicAI} onChange={e=>setPublicAI(e.target.checked)}/>Разрешаю анализ публичного текста моделью</label></details>}
+            <div className="assistant-input-row"><textarea ref={chatInput} maxLength={1000} rows={2} placeholder="Задать вопрос" value={question} onChange={e=>typeQuestion(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();if(!busy&&question.trim())ask(question)}}}/><button className="assistant-send" aria-label="Спросить" disabled={busy||!question.trim()}><ArrowUp size={19}/></button></div>
+          </form>}
+          <div className="assistant-disclaimer">ИИ может ошибаться · проверяйте важные выводы</div>
+        </div>
+      )}
     </>
   );
+
   return (
     <div className={"campaign-workspace " + view} aria-busy={busy}>
       <div
@@ -808,211 +1225,97 @@ export default function CampaignWorkspace({
       </div>
       {view === "list" ? (
         <>
-          <div className="row campaign-head">
-            <h1>
-              {screen === 10
-                ? "Обзор"
-                : screen === 11
-                  ? "Кампании"
-                  : "Аналитика"}
-            </h1>
-            <button className="primary" onClick={() => begin(create())}>
-              <Plus size={18} /> Создать кампанию
+          <div className="row">
+            <h1>Мои мероприятия</h1>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => begin(create())}
+            >
+              Создать мероприятие
             </button>
           </div>
-          {draft && (
-            <section className="campaign-draft">
-              <b>Несохранённый черновик: {draft.title || "Без названия"}</b>
-              <button onClick={() => begin(draft, true)}>
-                Продолжить черновик
+          <div className="deskbar">
+            <input
+              type="search"
+              placeholder="Поиск по названию"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <select
+              aria-label="Статус"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              {["Все статусы", "Скоро", "Идёт набор", "Завершено", "План"].map(
+                (s) => (
+                  <option key={s}>{s}</option>
+                ),
+              )}
+            </select>
+{drafts.map(d=><button key={d.campaignId} disabled={busy} onClick={()=>begin(d,true)} aria-label="Продолжить черновик">Продолжить черновик · {d.title||"Без названия"}</button>)}
+            {demo && (
+              <button onClick={() => begin(create(true))}>
+                Попробовать демо
               </button>
-            </section>
-          )}
-          {!list.length ? (
-            <section className="starter">
-              <div>
-                <h2>
-                  {screen === 12
-                    ? "Создайте ссылки для сбора статистики"
-                    : "Откуда приходят участники?"}
-                </h2>
-                <p>
-                  Создайте кампанию и разместите отдельные ссылки в каждом
-                  канале. Здесь появятся переходы и регистрации из подключённой
-                  формы.
-                </p>
-                {demo ? (
-                  <button onClick={() => begin(create(true))}>
-                    Попробовать демо <ArrowRight size={16} />
-                  </button>
-                ) : (
-                  <button onClick={() => begin(create(true, true))}>
-                    Заполнить тест внешней формы
-                  </button>
+            )}
+          </div>
+          <section className="register">
+            <div className="record captions">
+              {[
+                "Мероприятие",
+                "Дата",
+                "Статус",
+                "Переходы",
+                "Регистрации",
+                "Размещения",
+                "",
+              ].map((v) => (
+                <span key={v}>{v}</span>
+              ))}
+            </div>
+            {records.map((x) => (
+              <div key={x.id} className="record">
+                <b>{x.title}</b>
+                <span>
+                  {x.date ? x.date.split("-").reverse().join(".") : "Без даты"}
+                </span>
+                <span>{x.status}</span>
+                {[x.stats?.clicks, x.stats?.signups, x.stats?.placements].map(
+                  (n, i) => (
+                    <span key={i}>
+                      <small>
+                        {["Переходы", "Регистрации", "Размещения"][i]}
+                      </small>
+                      {n ?? "Нет данных"}
+                    </span>
+                  ),
                 )}
-              </div>
-              <div className="sample">
-                <small>Пример кампании</small>
-                <h3>ИИ-интенсив для студентов</h3>
                 <div>
-                  <Send size={16} />
-                  Telegram клуба<span>Ссылка 01</span>
-                </div>
-                <div>
-                  <Users size={16} />
-                  Партнёр<span>Ссылка 02</span>
-                </div>
-                <div>
-                  <Mail size={16} />
-                  Рассылка вуза<span>Ссылка 03</span>
-                </div>
-              </div>
-            </section>
-          ) : screen === 10 && current ? (
-            <section className="focus-campaign">
-              <div className="row">
-                <div>
-                  <small>
-                    {current.start <= msk() && current.end >= msk()
-                      ? "Активная кампания"
-                      : "Последняя кампания"}
-                  </small>
-                  <h2>{current.title}</h2>
-                </div>
-                <div className="row">
-                  <button onClick={() => begin(current)}>
-                    <Link2 size={16} />
+                  <button disabled={busy} onClick={x.open}>
                     Открыть
                   </button>
-                  <button onClick={() => openResults(current)}>
-                    Результаты <ArrowRight size={15} />
+                  {"legacyOpen" in x&&<button title="Открыть прежний редактор без переноса" disabled={busy} onClick={x.legacyOpen}>Старый план</button>}<button disabled={busy} onClick={x.archive}>
+                    В архив
                   </button>
                 </div>
               </div>
-              <div className="overview-counts">
-                <div>
-                  Переходы<b>{current.summary?.clicks ?? 0}</b>
-                </div>
-                <div>
-                  Регистрации<b>{current.summary?.signups ?? "Нет данных"}</b>
-                </div>
-                <div>
-                  Размещения<b>{current.placements.length}</b>
-                </div>
-              </div>
-              {current.summary?.days.length ? (
-                <Trend
-                  days={current.summary.days}
-                  from={current.summary.days[0].date}
-                  to={msk()}
-                />
-              ) : (
-                <p>
-                  Скопируйте ссылки и опубликуйте анонсы, чтобы увидеть первые
-                  переходы.
-                </p>
-              )}
-              <div className="tipline">
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    run(async () => {
-                      const out = await req("advice", {
-                        campaignId: current.campaignId,
-                        useAI: true,
-                      });
-                      setOverviewTip({ ...out, id: current.campaignId });
-                    })
-                  }
-                >
-                  <Sparkles size={16} />
-                  ИИ · что проверить
-                </button>
-                {overviewTip?.id === current.campaignId && (
-                  <p>
-                    <em>{overviewTip.mode === "ai" ? "ИИ" : "По правилам"}</em>{" "}
-                    {overviewTip.message}
-                  </p>
-                )}
-              </div>
-            </section>
-          ) : (
-            <section className="all-campaigns">
-              <div className="row">
-                <h2>Все кампании · {list.length}</h2>
-                {demo && (
-                  <button onClick={() => begin(create(true))}>
-                    Попробовать демо
-                  </button>
-                )}
-              </div>
-              {list.map((p) => (
-                <article className="campaign-list-row" key={p.campaignId}>
-                  <div>
-                    <small>
-                      {p.start <= today && p.end >= today
-                        ? "Активная кампания"
-                        : p.start > today
-                          ? "Запланирована"
-                          : "Период завершён"}
-                    </small>
-                    <b>{p.title}</b>
-                    <small>
-                      {p.start} — {p.end} {p.demo && <em>Демо</em>}
-                    </small>
-                    <small>{nextAction(p)}</small>
-                  </div>
-                  <div>
-                    <b>{p.placements.length}</b>
-                    <small>Размещений</small>
-                  </div>
-                  <div>
-                    <b>
-                      {
-                        p.placements.filter((x) => x.status === "published")
-                          .length
-                      }
-                    </b>
-                    <small>
-                      Опубликовано · подтверждено {p.summary?.confirmed ?? 0}
-                    </small>
-                  </div>
-                  <div>
-                    <b>{p.summary?.clicks ?? 0}</b>
-                    <small>Переходов</small>
-                  </div>
-                  <div className="row">
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        run(async () =>
-                          begin(await req("campaigns/" + p.campaignId)),
-                        )
-                      }
-                    >
-                      Открыть
-                    </button>
-                    <button disabled={busy} onClick={() => openResults(p)}>
-                      Результаты
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() => archiveCampaign(p.campaignId)}
-                    >
-                      В архив
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </section>
-          )}
+            ))}
+            {!records.length && !busy && (
+              <p>
+                {query || filter !== "Все статусы"
+                  ? "По этим условиям ничего нет"
+                  : "Создайте мероприятие, получите ссылки для каналов и сравните переходы."}
+              </p>
+            )}
+          </section>
+
           {(screen !== 10 || archives.length > 0) && (
             <section className="archive">
               <details open={archives.length > 0}>
                 <summary>Архив ({archives.length})</summary>
                 <p>
-                  Скрытые мероприятия и кампании. Данные, ссылки и статистика
-                  сохранены.
+                  Скрытые мероприятия. Данные, ссылки и статистика сохранены.
                 </p>
                 {archives.length ? (
                   archives.map((a) => (
@@ -1020,7 +1323,7 @@ export default function CampaignWorkspace({
                       <div>
                         <b>{a.title}</b>
                         <small>
-                          {a.kind === "event" ? "Мероприятие" : "Кампания"}
+                          {a.kind === "event" ? "План" : "Мероприятие"}
                         </small>
                       </div>
                       <button
@@ -1037,52 +1340,35 @@ export default function CampaignWorkspace({
               </details>
             </section>
           )}
-          {screen === 10 &&
-            directory.some(
-              (e) => e.review !== "true" && e.start && e.start >= today,
-            ) && (
-              <section>
-                <div className="row">
-                  <h2>События календаря</h2>
-                  <button onClick={onCalendar}>
-                    В календарь <ArrowRight size={16} />
-                  </button>
-                </div>
-                {directory
-                  .filter(
-                    (e) => e.review !== "true" && e.start && e.start >= today,
-                  )
-                  .sort((a, b) => (a.start || "").localeCompare(b.start || ""))
-                  .slice(0, 3)
-                  .map((e) => (
-                    <div className="line" key={e.id}>
-                      <span>{e.title}</span>
-                      <small>
-                        {e.start &&
-                          "Начало " +
-                            new Date(e.start + "T12:00Z").toLocaleDateString(
-                              "ru-RU",
-                            )}
-                        {e.deadline &&
-                          " · дедлайн " +
-                            new Date(e.deadline + "T12:00Z").toLocaleDateString(
-                              "ru-RU",
-                            )}
-                      </small>
-                    </div>
-                  ))}
-              </section>
-            )}
         </>
       ) : item && view === "edit" ? (
         <>
           {tabs}
-          {!links ? (
+          {pane === "Планирование" ? (
+            planning
+          ) : !links ? (
             <div className="setup">
               <section>
                 <div className="row">
                   <h2>О мероприятии</h2>
                   {demo && <em>Демо · встроенная регистрация</em>}
+                  <div className="campaign-fields">
+                    <label>
+                      Дата мероприятия
+                      <input
+                        type="date"
+                        value={item.eventDate || ""}
+                        onChange={(e) => edit({ eventDate: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Площадка
+                      <input
+                        value={item.venue || ""}
+                        onChange={(e) => edit({ venue: e.target.value })}
+                      />
+                    </label>
+                  </div>
                 </div>
                 <div className="campaign-fields">
                   <label>
@@ -1215,162 +1501,22 @@ export default function CampaignWorkspace({
                 </div>
                 <small>Период продвижения по Москве.</small>
               </section>
-              <section>
-                <h2>Каналы продвижения</h2>
-                <p>Первое размещение добавится вместе с каналом.</p>
-                <div className="row presets">
-                  {(
-                    [
-                      "Telegram клуба",
-                      "Канал партнёра",
-                      "Рассылка вуза",
-                      "VK",
-                    ] as const
-                  ).map((label, i) => (
-                    <button
-                      key={label}
-                      disabled={item.channels.some((c) => c.name === label)}
-                      onClick={() =>
-                        addChannel({
-                          id: id(),
-                          type: i === 2 ? "email" : i === 3 ? "vk" : "telegram",
-                          name: label,
-                          contact: "",
-                          evidence: "",
-                        })
-                      }
-                    >
-                      <Plus size={14} />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <details className="custom">
-                  <summary>Свой канал</summary>
-                  <div className="campaign-fields">
-                    <label>
-                      Тип
-                      <select
-                        aria-label="Тип"
-                        value={kind}
-                        onChange={(e) => setKind(e.target.value as Kind)}
-                      >
-                        {Object.entries(kinds).map(([v, n]) => (
-                          <option key={v} value={v}>
-                            {n}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Название канала
-                      <input
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Telegram Офиса"
-                      />
-                    </label>
-                    <label>
-                      Контакт или URL (необязательно)
-                      <input
-                        value={contact}
-                        onChange={(e) => setContact(e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Основание выбора (необязательно)
-                      <input
-                        value={evidence}
-                        onChange={(e) => setEvidence(e.target.value)}
-                      />
-                    </label>
-                  </div>
-                  <button onClick={() => addChannel()}>
-                    <Plus size={16} />
-                    Добавить канал
-                  </button>
-                </details>
-                <div className="channel-chips">
-                  {item.channels.map((ch) => (
-                    <div key={ch.id}>
-                      <b>{ch.name}</b>
-                      <small>{kinds[ch.type]}</small>
-                      {ch.evidence && (
-                        <small>
-                          Основание: {ch.evidence}. Требуется подтверждение
-                          соответствия аудитории.
-                        </small>
-                      )}
-                      {!item.placements.some(
-                        (x) => x.channelId === ch.id && x.link,
-                      ) && (
-                        <button
-                          onClick={() =>
-                            edit({
-                              channels: item.channels.filter(
-                                (c) => c.id !== ch.id,
-                              ),
-                              placements: item.placements.filter(
-                                (x) => x.channelId !== ch.id,
-                              ),
-                            })
-                          }
-                        >
-                          Убрать
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <details>
-                  <summary>Дополнительно: каналы из каталога событий</summary>
-                  {directory
-                    .filter((e) => e.review !== "true")
-                    .flatMap((e) =>
-                      (e.channels || [])
-                        .filter((ch) => !!ch.url)
-                        .map((ch, i) => (
-                          <div className="line" key={e.id + i}>
-                            <div>
-                              <b>{ch.name}</b>
-                              <small>
-                                {e.title} · способ/право размещения нужно
-                                уточнить
-                              </small>
-                            </div>
-                            <button
-                              onClick={() =>
-                                addChannel({
-                                  id: id(),
-                                  type: (ch.url || "").includes("t.me/")
-                                    ? "telegram"
-                                    : (ch.url || "").includes("vk.com/")
-                                      ? "vk"
-                                      : "site",
-                                  name: ch.name,
-                                  contact: ch.url || "",
-                                  evidence: ch.evidence || "",
-                                })
-                              }
-                            >
-                              Добавить как канал
-                            </button>
-                          </div>
-                        )),
-                    )
-                    .slice(0, 50)}
-                </details>
-              </section>
+              {!item.version && channelsForm}
               <button
                 className="primary"
                 disabled={busy}
                 onClick={() => save()}
               >
-                {item.version ? "Сохранить изменения" : "Получить ссылки"}
+                {item.version
+                  ? "Сохранить изменения"
+                  : item.channels.length
+                    ? "Получить ссылки"
+                    : "Создать мероприятие"}
               </button>
             </div>
           ) : (
             <>
+              {channelsForm}
               <section className="links-list">
                 <div className="row">
                   <h2>Размещения · {item.placements.length}</h2>
@@ -1382,22 +1528,7 @@ export default function CampaignWorkspace({
                     Предложить расписание
                   </button>
                 </div>
-                <div className="campaign-ai-opt">
-                  <Sparkles size={18} />
-                  <div>
-                    <b>Анонсы</b>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={publicAI}
-                        onChange={(e) => setPublicAI(e.target.checked)}
-                      />
-                      Разрешаю анализ публичного текста анонса ИИ (без контактов
-                      и ссылок)
-                    </label>
-                    <small>Без разрешения доступны советы по правилам.</small>
-                  </div>
-                </div>
+
                 <small>
                   Добавить размещение · открытие ссылки учитывается в статистике
                 </small>
@@ -1505,52 +1636,7 @@ export default function CampaignWorkspace({
                         <button onClick={() => repeat(x)}>
                           Повторить размещение
                         </button>
-                        <button
-                          disabled={!x.link || busy || dirty}
-                          onClick={() =>
-                            run(async () => {
-                              const out = await req("materials", {
-                                campaignId: item.campaignId,
-                                placementId: x.id,
-                                text: x.text,
-                                public: publicAI,
-                              });
-                              setReviews((old) => ({ ...old, [x.id]: out }));
-                            })
-                          }
-                        >
-                          <Sparkles size={15} />
-                          Улучшить анонс
-                        </button>
                       </div>{" "}
-                      {rev && (
-                        <div className="insight-panel">
-                          <div className="ai-heading">
-                            <Sparkles size={15} />
-                            <b>{rev.mode === "ai" ? "ИИ" : "По правилам"}</b>
-                          </div>
-                          <p>{rev.message}</p>
-                          <small>{rev.fit}</small>
-                          <p>Редактируемая версия · Шаблон</p>
-                          <textarea
-                            value={rev.suggestion}
-                            rows={4}
-                            onChange={(e) =>
-                              setReviews((old) => ({
-                                ...old,
-                                [x.id]: { ...rev, suggestion: e.target.value },
-                              }))
-                            }
-                          />
-                          <button
-                            onClick={() =>
-                              updatePlacement(x.id, { text: rev.suggestion })
-                            }
-                          >
-                            Применить версию
-                          </button>
-                        </div>
-                      )}
                       <details className="editor" open={!x.link}>
                         <summary>Текст, дата и статус</summary>
                         <div className="campaign-fields">
@@ -1673,408 +1759,411 @@ export default function CampaignWorkspace({
         result && (
           <>
             {tabs}
-            <h2 className="sr-only">Результаты кампании</h2>
-            <section className="filters">
-              <div className="campaign-fields">
-                {list.length > 1 && (
-                  <label>
-                    Кампания
-                    <select
-                      className="selector"
-                      aria-label="Кампания"
-                      value={item.campaignId}
-                      onChange={(e) => {
-                        const p = list.find(
-                          (x) => x.campaignId === e.target.value,
-                        );
-                        if (p) openResults(p);
-                      }}
-                    >
-                      {list.map((x) => (
-                        <option value={x.campaignId} key={x.campaignId}>
-                          {x.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  Период с
-                  <input
-                    type="date"
-                    value={from}
-                    onChange={(e) => setFrom(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Период по
-                  <input
-                    type="date"
-                    value={to}
-                    onChange={(e) => setTo(e.target.value)}
-                  />
-                </label>
-                <div className="periods">
-                  {[7, 30, 0].map((n) => (
-                    <button
-                      key={n}
-                      aria-pressed={
-                        !pendingPeriod &&
-                        (n
-                          ? from === plus(today, 1 - n) && to === today
-                          : !from && !to)
-                      }
-                      disabled={busy}
-                      onClick={() => range(n)}
-                    >
-                      {n ? n + " дней" : "Всё время"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="row">
-                <button
-                  disabled={busy}
-                  className={pendingPeriod ? "primary" : ""}
-                  onClick={() => run(() => fetchResults(item))}
-                >
-                  <RefreshCw size={15} />
-                  {pendingPeriod ? "Применить фильтр" : "Обновить статистику"}
-                </button>
-                <a
-                  className="export-button"
-                  download
-                  href={
-                    "/api/campaigns/" +
-                    item.campaignId +
-                    "/results.csv?" +
-                    resultQuery()
-                  }
-                >
-                  <Download size={15} /> Скачать CSV
-                </a>
-              </div>
-              <small>
-                {pendingPeriod
-                  ? "Фильтр ещё не применён. CSV и совет используют показанный период."
-                  : "Время московское"}
-              </small>
-            </section>
-            <section className="report">
-              <div className="campaign-metrics">
-                <section>
-                  <small>Переходы</small>
-                  <h2>{result.clicks}</h2>
-                </section>
-                <section>
-                  <small>Регистрации {demo ? "· тестовые" : ""}</small>
-                  <h2>
-                    {result.signups ?? "Нет данных"}
-                  </h2>
-                  {item.goal && <small>Цель кампании: {item.goal}</small>}
-                </section>
-                <section>
-                  <small>Размещения</small>
-                  <h2>{result.placements}</h2>
-                </section>
-              </div>
-              <div className="metric-switch">
-                <div>
-                  <button
-                    aria-pressed={!comparingRegistrations}
-                    onClick={() => {
-                      setMetric("clicks");
-                      setSort("clicks");
-                      setAdvice(null);
-                    }}
-                  >
-                    Переходы
-                  </button>
-                  {result.signups !== null && (
-                    <button
-                      aria-pressed={comparingRegistrations}
-                      onClick={() => {
-                        setMetric("signups");
-                        setSort("signups");
-                        setAdvice(null);
-                      }}
-                    >
-                      Регистрации
-                    </button>
-                  )}
-                </div>
-                {span > 0 && span <= 3660 && (
-                  <button
-                    disabled={busy || pendingPeriod}
-                    aria-pressed={!!past}
-                    onClick={compare}
-                  >
-                    {past
-                      ? "Убрать сравнение"
-                      : "Сравнить с предыдущим периодом"}
-                  </button>
-                )}
-              </div>
-              {past && baseline != null && (
-                <div className="delta">
-                  <b>
-                    {shownCount > baseline ? "+" : ""}
-                    {shownCount - baseline}
-                  </b>{" "}
-                  · {shownCount} за {firstDay} — {lastDay} ·{" "}
-                  <span>
-                    {baseline} за {past.from} — {past.to}
-                  </span>
-                  <small>
-                    {past.from < item.start
-                      ? "Часть сравнения до начала продвижения. "
-                      : ""}
-                    {lastDay === today
-                      ? "Сегодняшний день ещё не завершён."
-                      : ""}
-                  </small>
-                </div>
-              )}
-              {shownDays.length || past ? (
-                <Trend
-                  metric={comparingRegistrations ? "Регистрации" : "Переходы"}
-                  days={shownDays}
-                  from={firstDay}
-                  to={lastDay}
-                  previous={
-                    past
-                      ? {
-                          ...past,
-                          days: comparingRegistrations
-                            ? past.stats.signupDays || []
-                            : past.stats.days,
+            {pane === "Обзор" ? (
+              overview
+            ) : (
+              <>
+                <h2 className="sr-only">Результаты кампании</h2>
+                <section className="filters">
+                  <div className="campaign-fields">
+                    <label>
+                      Канал
+                      <select
+                        aria-label="Канал отчёта"
+                        value={channel}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const key = e.target.value;
+                          run(async () => {
+                            await fetchResults(
+                              item,
+                              appliedFrom,
+                              appliedTo,
+                              key,
+                            );
+                            setChannel(key);
+                          });
+                        }}
+                      >
+                        <option value="">Все каналы</option>
+                        {item.channels.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Период с
+                      <input
+                        type="date"
+                        value={from}
+                        onChange={(e) => setFrom(e.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Период по
+                      <input
+                        type="date"
+                        value={to}
+                        onChange={(e) => setTo(e.target.value)}
+                      />
+                    </label>
+                    <div className="periods">
+                      <button disabled={busy} onClick={() => range(1)}>
+                        Сегодня
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          run(() =>
+                            fetchResults(
+                              item,
+                              plus(today, -1),
+                              plus(today, -1),
+                            ),
+                          )
                         }
-                      : undefined
-                  }
-                />
-              ) : (
-                <p>
-                  {comparingRegistrations
-                    ? "За этот период регистраций нет."
-                    : "Переходов пока нет. Скопируйте отдельные ссылки и разместите материалы."}
-                </p>
-              )}
-            </section>
-            <section className="sources">
-              <div className="row">
-                <h2>Каналы</h2>{" "}
-                <label>
-                  <select
-                    aria-label="Сортировка"
-                    value={sort}
-                    onChange={(e) => setSort(e.target.value)}
-                  >
-                    <option value="clicks">По переходам</option>
-                    {result.signups !== null && (
-                      <option value="signups">По регистрациям</option>
-                    )}
-                    <option value="name">По каналу</option>
-                    <option value="date">По дате размещения</option>
-                  </select>
-                </label>
-              </div>
-              <div className="breakdown labels">
-                <span>Канал</span>
-                <span className="track" />
-                <span>Клики</span>
-                <span>{comparingRegistrations ? "Доля рег." : "Доля"}</span>
-                <span>Регистрации</span>
-              </div>
-              {[
-                ...new Set(
-                  [...result.rows]
-                    .sort((a, b) =>
-                      sort === "name"
-                        ? a.channel.localeCompare(b.channel)
-                        : sort === "date"
-                          ? a.date.localeCompare(b.date)
-                          : totalFor(b.channelId) - totalFor(a.channelId),
-                    )
-                    .map((x) => x.channelId),
-                ),
-              ].map((cid) => {
-                const group = result.rows.filter((x) => x.channelId === cid),
-                  n = group.reduce((a, b) => a + b.clicks, 0),
-                  counted = comparingRegistrations
-                    ? group.reduce((a, b) => a + (b.signups || 0), 0)
-                    : n;
-                return (
-                  <details className="result-group" key={cid}>
-                    <summary>
-                      <span className="breakdown">
-                        <b>
-                          {group[0].channel}
-                          {past && (
-                            <small>
-                              Ранее ·{" "}
-                              {past.stats.rows
-                                .filter((r) => r.channelId === cid)
-                                .reduce(
-                                  (a, r) =>
-                                    a +
-                                    (comparingRegistrations
-                                      ? r.signups || 0
-                                      : r.clicks),
-                                  0,
-                                )}{" "}
-                              {comparingRegistrations ? "рег." : "перех."}
-                            </small>
-                          )}
-                          <small>
-                            {group.length === 1
-                              ? states[group[0].status]
-                              : "Размещений: " + group.length}
-                          </small>
-                        </b>
-                        <span className="track">
-                          <i
-                            style={{
-                              width:
-                                (shownCount
-                                  ? (100 * counted) / shownCount
-                                  : 0) + "%",
-                            }}
-                          />
-                        </span>
-                        <strong>{n}</strong>
-                        <span>
-                          {pct(
-                            shownCount
-                              ? Math.round((counted / shownCount) * 1000) / 10
-                              : null,
-                          )}
-                        </span>
-                        <span>
-                          {group.every((r) => r.signups !== null)
-                            ? group.reduce((a, r) => a + (r.signups || 0), 0)
-                            : "Нет данных"}
-                        </span>
-                      </span>
-                    </summary>
-                    <div className="campaign-table">
-                      <table>
-                        <thead>
-                          <tr>
-                            {[
-                              "Размещение",
-                              "Статус",
-                              "Переходы",
-                              "Доля переходов",
-                              "Регистрации",
-                              "Конверсия",
-                            ].map((t) => (
-                              <th key={t}>{t}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {[...group]
-                            .sort((a, b) =>
-                              sort === "date"
-                                ? a.date.localeCompare(b.date)
-                                : sort === "signups"
-                                  ? (b.signups || 0) - (a.signups || 0)
-                                  : b.clicks - a.clicks,
-                            )
-                            .map((x, i) => (
-                              <tr key={x.placementId}>
-                                <td data-label="Размещение">
-                                  {item.placements.findIndex(
-                                    (p) => p.id === x.placementId,
-                                  ) + 1}{" "}
-                                  · {x.date}
-                                  <small>
-                                    {
-                                      item.placements.find(
-                                        (p) => p.id === x.placementId,
-                                      )?.link
-                                    }
-                                  </small>
-                                  <small>
-                                    {x.linkVersions > 1
-                                      ? x.linkVersions + " версий ссылки"
-                                      : ""}
-                                  </small>
-                                </td>
-                                <td data-label="Статус">
-                                  {states[x.status]}
-                                  {x.status === "published" && !x.confirmed && (
-                                    <small>Размещение не подтверждено</small>
-                                  )}
-                                </td>
-                                <td data-label="Переходы">{x.clicks}</td>
-                                <td data-label="Доля переходов">
-                                  {pct(x.share)}
-                                </td>
-                                <td data-label="Регистрации">
-                                  {x.signups ?? "Нет данных"}
-                                  <small>{x.registrationSource}</small>
-                                </td>
-                                <td data-label="Конверсия">
-                                  {pct(x.conversion)}
-                                </td>
-                              </tr>
-                            ))}
-                        </tbody>
-                      </table>
+                      >
+                        Вчера
+                      </button>{" "}
+                      {[7, 30, 0].map((n) => (
+                        <button
+                          key={n}
+                          aria-pressed={
+                            !pendingPeriod &&
+                            (n
+                              ? from === plus(today, 1 - n) && to === today
+                              : !from && !to)
+                          }
+                          disabled={busy}
+                          onClick={() => range(n)}
+                        >
+                          {n ? n + " дней" : "Всё время"}
+                        </button>
+                      ))}
                     </div>
-                  </details>
-                );
-              })}
-              <small>
-                Повторные переходы учитываются. Пересылка сохраняет код ссылки.
-                Возможны клики ботов. Данные о регистрациях доступны для{" "}
-                {result.knownPlacements} из {result.placements} размещений.
-              </small>
-            </section>
-            <section className="insight-panel">
-              <div className="row">
-                <h2>
-                  <Sparkles size={18} /> ИИ · следующий шаг
-                </h2>
-                <button
-                  onClick={() =>
-                    run(async () =>
-                      setAdvice(
-                        await req("advice", {
-                          campaignId: item.campaignId,
-                          start: appliedFrom,
-                          end: appliedTo,
-                          useAI: true,
-                          metric: comparingRegistrations ? "signups" : "clicks",
-                          compareFrom: past?.from,
-                          compareTo: past?.to,
-                        }),
+                  </div>
+                  <div className="row">
+                    <button
+                      disabled={busy}
+                      className={pendingPeriod ? "primary" : ""}
+                      onClick={() => run(() => fetchResults(item))}
+                    >
+                      <RefreshCw size={15} />
+                      {pendingPeriod
+                        ? "Применить фильтр"
+                        : "Обновить статистику"}
+                    </button>
+                    <a
+                      className="export-button"
+                      download
+                      href={
+                        "/api/campaigns/" +
+                        item.campaignId +
+                        "/results.csv?" +
+                        resultQuery()
+                      }
+                    >
+                      <Download size={15} /> Скачать CSV
+                    </a>
+                  </div>
+                  <small>
+                    {pendingPeriod
+                      ? "Фильтр ещё не применён. CSV и совет используют показанный период."
+                      : "Время московское"}
+                  </small>
+                </section>
+                <section className="report">
+                  <div className="campaign-metrics">
+                    <section>
+                      <small>Переходы</small>
+                      <h2>{result.clicks}</h2>
+                    </section>
+                    <section>
+                      <small>Регистрации {demo ? "· тестовые" : ""}</small>
+                      <h2>{result.signups ?? "Нет данных"}</h2>
+                      {item.goal && (
+                        <small>Цель мероприятия: {item.goal}</small>
+                      )}
+                    </section>
+                    <section>
+                      <small>Размещения</small>
+                      <h2>{result.placements}</h2>
+                    </section>
+                  </div>
+                  <div className="metric-switch">
+                    <div>
+                      <button
+                        aria-pressed={!comparingRegistrations}
+                        onClick={() => {
+                          setMetric("clicks");
+                          setSort("clicks");
+                          setAdvice(null);
+                        }}
+                      >
+                        Переходы
+                      </button>
+                      {result.signups !== null && (
+                        <button
+                          aria-pressed={comparingRegistrations}
+                          onClick={() => {
+                            setMetric("signups");
+                            setSort("signups");
+                            setAdvice(null);
+                          }}
+                        >
+                          Регистрации
+                        </button>
+                      )}
+                    </div>
+                    {span > 0 && span <= 3660 && (
+                      <button
+                        disabled={busy || pendingPeriod}
+                        aria-pressed={!!past}
+                        onClick={compare}
+                      >
+                        {past
+                          ? "Убрать сравнение"
+                          : "Сравнить с предыдущим периодом"}
+                      </button>
+                    )}
+                  </div>
+                  {past && baseline != null && (
+                    <div className="delta">
+                      <b>
+                        {shownCount > baseline ? "+" : ""}
+                        {shownCount - baseline}
+                      </b>{" "}
+                      · {shownCount} за {firstDay} — {lastDay} ·{" "}
+                      <span>
+                        {baseline} за {past.from} — {past.to}
+                      </span>
+                      <small>
+                        {past.from < item.start
+                          ? "Часть сравнения до начала продвижения. "
+                          : ""}
+                        {lastDay === today
+                          ? "Сегодняшний день ещё не завершён."
+                          : ""}
+                      </small>
+                    </div>
+                  )}
+                  {!item.placements.length ? (
+                    <button onClick={() => navigate("Продвижение")}>
+                      Создать первую ссылку
+                    </button>
+                  ) : shownDays.length || past ? (
+                    <Trend
+                      metric={
+                        comparingRegistrations ? "Регистрации" : "Переходы"
+                      }
+                      days={shownDays}
+                      from={firstDay}
+                      to={lastDay}
+                      previous={
+                        past
+                          ? {
+                              ...past,
+                              days: comparingRegistrations
+                                ? past.stats.signupDays || []
+                                : past.stats.days,
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <p>
+                      {comparingRegistrations
+                        ? "За этот период регистраций нет."
+                        : "Переходов пока нет. Скопируйте отдельные ссылки и разместите материалы."}
+                    </p>
+                  )}
+                </section>
+                <section className="sources">
+                  <div className="row">
+                    <h2>Каналы</h2>{" "}
+                    <label>
+                      <select
+                        aria-label="Сортировка"
+                        value={sort}
+                        onChange={(e) => setSort(e.target.value)}
+                      >
+                        <option value="clicks">По переходам</option>
+                        {result.signups !== null && (
+                          <option value="signups">По регистрациям</option>
+                        )}
+                        <option value="name">По каналу</option>
+                        <option value="date">По дате размещения</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="breakdown labels">
+                    <span>Канал</span>
+                    <span className="track" />
+                    <span>Клики</span>
+                    <span>{comparingRegistrations ? "Доля рег." : "Доля"}</span>
+                    <span>Регистрации</span>
+                  </div>
+                  {[
+                    ...new Set(
+                      [...result.rows]
+                        .sort((a, b) =>
+                          sort === "name"
+                            ? a.channel.localeCompare(b.channel)
+                            : sort === "date"
+                              ? a.date.localeCompare(b.date)
+                              : totalFor(b.channelId) - totalFor(a.channelId),
+                        )
+                        .map((x) => x.channelId),
+                    ),
+                  ].map((cid) => {
+                    const group = result.rows.filter(
+                        (x) => x.channelId === cid,
                       ),
-                    )
-                  }
-                  disabled={busy}
-                >
-                  Разобрать результаты
-                </button>
-              </div>
-              {advice ? (
-                <>
-                  <em>
-                    {advice.mode === "ai"
-                      ? "ИИ · выбор действия"
-                      : "По правилам"}
-                  </em>
-                  <p>{advice.message}</p>
-                </>
-              ) : (
-                <p>
-                  {result.clicks
-                    ? "Выберите следующее действие по данным за период."
-                    : "Данных пока недостаточно. Опубликуйте анонс, затем проверьте переходы."}
-                </p>
-              )}
-            </section>
+                      n = group.reduce((a, b) => a + b.clicks, 0),
+                      counted = comparingRegistrations
+                        ? group.reduce((a, b) => a + (b.signups || 0), 0)
+                        : n;
+                    return (
+                      <details className="result-group" key={cid}>
+                        <summary>
+                          <span className="breakdown">
+                            <b>
+                              {group[0].channel}
+                              {past && (
+                                <small>
+                                  Ранее ·{" "}
+                                  {past.stats.rows
+                                    .filter((r) => r.channelId === cid)
+                                    .reduce(
+                                      (a, r) =>
+                                        a +
+                                        (comparingRegistrations
+                                          ? r.signups || 0
+                                          : r.clicks),
+                                      0,
+                                    )}{" "}
+                                  {comparingRegistrations ? "рег." : "перех."}
+                                </small>
+                              )}
+                              <small>
+                                {group.length === 1
+                                  ? states[group[0].status]
+                                  : "Размещений: " + group.length}
+                              </small>
+                            </b>
+                            <span className="track">
+                              <i
+                                style={{
+                                  width:
+                                    (shownCount
+                                      ? (100 * counted) / shownCount
+                                      : 0) + "%",
+                                }}
+                              />
+                            </span>
+                            <strong>{n}</strong>
+                            <span>
+                              {pct(
+                                shownCount
+                                  ? Math.round((counted / shownCount) * 1000) /
+                                      10
+                                  : null,
+                              )}
+                            </span>
+                            <span>
+                              {group.every((r) => r.signups !== null)
+                                ? group.reduce(
+                                    (a, r) => a + (r.signups || 0),
+                                    0,
+                                  )
+                                : "Нет данных"}
+                            </span>
+                          </span>
+                        </summary>
+                        <div className="campaign-table">
+                          <table>
+                            <thead>
+                              <tr>
+                                {[
+                                  "Размещение",
+                                  "Статус",
+                                  "Переходы",
+                                  "Доля переходов",
+                                  "Регистрации",
+                                  "Конверсия",
+                                ].map((t) => (
+                                  <th key={t}>{t}</th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {[...group]
+                                .sort((a, b) =>
+                                  sort === "date"
+                                    ? a.date.localeCompare(b.date)
+                                    : sort === "signups"
+                                      ? (b.signups || 0) - (a.signups || 0)
+                                      : b.clicks - a.clicks,
+                                )
+                                .map((x, i) => (
+                                  <tr key={x.placementId}>
+                                    <td data-label="Размещение">
+                                      {item.placements.findIndex(
+                                        (p) => p.id === x.placementId,
+                                      ) + 1}{" "}
+                                      · {x.date}
+                                      <small>
+                                        {
+                                          item.placements.find(
+                                            (p) => p.id === x.placementId,
+                                          )?.link
+                                        }
+                                      </small>
+                                      <small>
+                                        {x.linkVersions > 1
+                                          ? x.linkVersions + " версий ссылки"
+                                          : ""}
+                                      </small>
+                                    </td>
+                                    <td data-label="Статус">
+                                      {states[x.status]}
+                                      {x.status === "published" &&
+                                        !x.confirmed && (
+                                          <small>
+                                            Размещение не подтверждено
+                                          </small>
+                                        )}
+                                    </td>
+                                    <td data-label="Переходы">{x.clicks}</td>
+                                    <td data-label="Доля переходов">
+                                      {pct(x.share)}
+                                    </td>
+                                    <td data-label="Регистрации">
+                                      {x.signups ?? "Нет данных"}
+                                      <small>{x.registrationSource}</small>
+                                    </td>
+                                    <td data-label="Конверсия">
+                                      {pct(x.conversion)}
+                                    </td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </details>
+                    );
+                  })}
+                  <small>
+                    Повторные переходы учитываются. Пересылка сохраняет код
+                    ссылки. Возможны клики ботов. Данные о регистрациях доступны
+                    для {result.knownPlacements} из {result.placements}{" "}
+                    размещений.
+                  </small>
+                </section>
+              </>
+            )}
           </>
         )
       )}

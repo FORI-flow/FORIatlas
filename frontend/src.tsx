@@ -628,7 +628,7 @@ function App() {
   }
   function archiveLegacy(item:Campaign){
     if(!window.confirm('Убрать «'+(item.params.title||item.params.eventType)+'» в архив? Данные и ссылки сохранятся.'))return;
-    run(async()=>{await api('archive',{campaignId:item.campaignId,archived:true});setList(old=>old.filter(x=>x.campaignId!==item.campaignId));idx(0);set(0);msg('Мероприятие в архиве. Восстановить можно в разделе «Кампании» → «Архив».')});
+    run(async()=>{await api('archive',{campaignId:item.campaignId,archived:true});setList(old=>old.filter(x=>x.campaignId!==item.campaignId));idx(0);set(0);msg('Мероприятие в архиве. Восстановить можно в разделе «Мои мероприятия» → «Архив».')});
   }
   const events = (
     <section>
@@ -658,26 +658,15 @@ function App() {
   return (
     <>
       <aside inert={busy} className={open ? "show" : ""}>
-        <button className="brand" onClick={() => go(10)}>
+        <button className="brand" onClick={() => {sessionStorage.removeItem("desk");go(10)}}>
           <span className='logo-mark'><ChartNoAxesColumn size={21}/></span><span className='logo-name'>FORI <strong>Atlas</strong></span>
         </button>
         <div className='nav-caption'>Продвижение</div>
         <nav>
-          <button className={page>=10&&page<=12&&workspacePage===10?"active":""} onClick={()=>go(10)}><LayoutDashboard size={18}/>Обзор</button>
-          <button className={page>=10&&page<=12&&workspacePage===11?"active":""} onClick={()=>go(11)}><Radio size={18}/>Кампании</button>
-          <button className={page>=10&&page<=12&&workspacePage===12?"active":""} onClick={()=>go(12)}><ChartNoAxesColumn size={18}/>Аналитика</button>
-          <button className={page===9?"active":""} onClick={()=>go(9)}><CalendarDays size={18}/>Календарь</button>
-          <div className="nav-caption">Инструменты</div>
-          {icons.map((Icon, i) => i===2?null:(
-            <button
-              key={i}
-              className={(i===0&&[2,3,5,6,7].includes(page))||(i!==3&&page===i)||(i===3&&page===13) ? "active" : ""}
-              onClick={() => go(i===3?13:i)}
-            >
-              <Icon size={18} />
-              {i===3?"Справочник каналов":names[i]}
-            </button>
-          ))}
+          <button className={page>=10?"active":""} onClick={()=>{sessionStorage.removeItem("desk");go(10)}}><LayoutDashboard size={18}/>Мои мероприятия</button>
+          <div id="desk-nav-slot"/><div className="nav-caption desk-tools-caption">Инструменты</div><button onClick={()=>go(9)}><CalendarDays size={18}/>Календарь</button>
+          <button onClick={()=>go(8)}>Импорт анонсов</button>
+          {page<9&&list.length>0&&<button onClick={()=>go(0)}>Сохранённые планы</button>}
 
         </nav>
         <footer>
@@ -696,8 +685,8 @@ function App() {
           >
             <Menu />
           </button>
-          <span>Продвижение мероприятий</span>
-          <div className='row'><em>{sessionMode==='demo'?'Тестовые данные':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(10);location.reload()})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>{['127.0.0.1','localhost'].includes(location.hostname)?'Внешняя форма · тест':'Войти'}</button>}{sessionMode==='real'&&<button onClick={()=>run(async()=>{await api('logout',{});location.reload()})}>Выйти из кабинета</button>}</div>
+          <div id="desk-event-slot" className="desk-event-slot"/><span className="desk-default-label">Продвижение мероприятий</span>
+          <div className='row desk-header-actions'><div id='desk-assistant-slot'/><em>{sessionMode==='demo'?'Тестовые данные':'Закрытый кабинет'}</em>{sessionMode==='demo'&&<button onClick={()=>{if(window.confirm('Сбросить только ваше демо?'))run(async()=>{await api('reset',{});setList([]);form(blank);setSlots([]);set(10);location.reload()})}}>Сбросить демо</button>}{realCabinet&&sessionMode==='demo'&&<button onClick={()=>{const password=window.prompt('Пароль кабинета');if(password)run(async()=>{await api('login',{password});location.reload()})}}>{['127.0.0.1','localhost'].includes(location.hostname)?'Внешняя форма · тест':'Войти'}</button>}{sessionMode==='real'&&<button onClick={()=>run(async()=>{await api('logout',{});location.reload()})}>Выйти из кабинета</button>}</div>
         </header>
         <div className="row title">
           <h1>
@@ -736,7 +725,7 @@ function App() {
             {btn(1, "Сменить мероприятие")}
           </div>
         )}
-        {page===13?<DirectoryChannels api={api} events={directory} choose={ch=>{go(11);setSeed(ch)}}/>:page >= 10 ? <CampaignWorkspace seed={seed} key={page+"-"+visit} screen={page} onScreen={setWorkspacePage} onList={()=>go(11)} demo={sessionMode==="demo"} directory={directory} onCalendar={()=>go(9)} onArchiveChange={()=>load()}/> : page === 0 ? (
+        {page===13?<DirectoryChannels api={api} events={directory} choose={ch=>{go(11);setSeed(ch)}}/>:page >= 10 ? <CampaignWorkspace legacy={list.map((x,i)=>({id:x.campaignId,title:x.params.title||x.params.eventType,date:x.selectedDate,open:()=>go(x.stage||2,i),archive:()=>archiveLegacy(x)}))} seed={seed} key={page+"-"+visit} screen={page} onScreen={setWorkspacePage} onList={()=>go(10)} demo={sessionMode==="demo"} directory={directory} onCalendar={()=>go(9)} onArchiveChange={()=>load()}/> : page === 0 ? (
           <div className='workspace-grid'>
             <div className='workspace-left'>
               {lastForm?.fields.title&&<div className="tools-head"><small>Последняя форма · {lastForm.fields.title}</small><button onClick={()=>{form(lastForm.fields);setSlots(lastForm.slots);go(5)}}>Открыть форму</button></div>}

@@ -20,6 +20,9 @@ MANAGED = {"utm_source","utm_medium","utm_campaign","utm_content"}
 ID = re.compile(r"[A-Za-z0-9_-]{1,80}\Z")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS atlas_placement_links (campaign TEXT NOT NULL, placement TEXT NOT NULL, revision INTEGER NOT NULL, code TEXT NOT NULL UNIQUE, source_target TEXT NOT NULL, PRIMARY KEY(campaign,placement,revision));
+CREATE TABLE IF NOT EXISTS atlas_event_drafts (owner TEXT NOT NULL, campaign TEXT NOT NULL, payload TEXT NOT NULL, modified TEXT NOT NULL, PRIMARY KEY(owner,campaign));
+CREATE TABLE IF NOT EXISTS atlas_legacy_backups (owner TEXT NOT NULL, campaign TEXT NOT NULL, payload TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(owner,campaign));
+CREATE TABLE IF NOT EXISTS atlas_event_threads (owner TEXT NOT NULL, campaign TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner,campaign));
 CREATE TABLE IF NOT EXISTS atlas_workflow_drafts (owner TEXT PRIMARY KEY, payload TEXT NOT NULL);
 """
 
@@ -101,12 +104,20 @@ def normalize(body, old=None):
     p["goal"]=goal
     budget=body.get("budget")
     if budget is not None and (type(budget) not in (int,float) or not 0<=budget<=100000000):fail("Проверьте бюджет")
+    p["eventDate"]=parse_date(body["eventDate"]).isoformat() if body.get("eventDate") else ""
+    p["venue"]=clean(body.get("venue",""),180)
+    tasks=body.get("tasks",[])
+    if not isinstance(tasks,list) or len(tasks)>100:fail("Допустимо до 100 задач")
+    p["tasks"]=[]
+    for task in tasks:
+        if not isinstance(task,dict):fail("Проверьте задачу")
+        p["tasks"].append({"title":clean(task.get("title",""),200,True),"due":parse_date(task["due"]).isoformat(),"done":task.get("done") is True})
     p["budget"]=budget
     p["registrationUrl"]=clean(body.get("registrationUrl",""),2048)
     p["demoPreviewUrl"]=clean(body.get("demoPreviewUrl",""),2048)
     channels=body.get("channels")
     placements=body.get("placements")
-    if not isinstance(channels,list) or not 1<=len(channels)<=50 or not isinstance(placements,list) or not 1<=len(placements)<=100:fail("Добавьте каналы и размещения (до 100)")
+    if not isinstance(channels,list) or len(channels)>50 or not isinstance(placements,list) or len(placements)>100 or bool(channels)!=bool(placements):fail("Добавьте каналы и размещения (до 100)")
     p["channels"]=[]; p["placements"]=[]
     for raw in channels:
         if not isinstance(raw,dict) or raw.get("type") not in TYPES:fail("Проверьте канал")
@@ -146,13 +157,14 @@ def short_base(request):
     # Only loopback in local development. Do not trust an arbitrary Host header.
     return "http://127.0.0.1:"+str(request.url.port or 8000)
 
-def get_stats(c,p,start=None,end=None):
+def get_stats(c,p,start=None,end=None,channel=""):
     cmap={x["id"]:x for x in p["channels"]}; out=[]
     if start:parse_date(start)
     if end:parse_date(end)
     if start and end and start>end:fail("Проверьте период")
     signup_days={}
     for x in p["placements"]:
+        if channel and x["channelId"]!=channel:continue
         links=c.execute("SELECT l.code,l.target FROM atlas_placement_links m JOIN atlas_links l ON l.code=m.code WHERE m.campaign=? AND m.placement=? ORDER BY m.revision",(p["campaignId"],x["id"])).fetchall()
         clicks={}; signs={}; known=bool(links) and all(t=="demo" for _,t in links)
         for code,target in links:
@@ -188,20 +200,105 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
                     p["summary"]=get_stats(c,p);out.append(p)
             return out
 
-    @app.get("/api/campaigns/draft")
-    def read_draft(request:Request,response:Response):
+    def migrate_draft(c,owner):
+        old=c.execute("SELECT payload FROM atlas_workflow_drafts WHERE owner=?",(owner,)).fetchone()
+        if old:
+            cid=json.loads(old[0]).get("campaignId")
+            if isinstance(cid,str):
+                c.execute("INSERT INTO atlas_event_drafts VALUES (?,?,?,?) ON CONFLICT(owner,campaign) DO NOTHING",(owner,cid,old[0],""))
+                c.execute("DELETE FROM atlas_workflow_drafts WHERE owner=?",(owner,))
+
+    @app.post("/api/campaigns/{cid}/convert")
+    def convert_legacy(cid:str,request:Request,response:Response,body:dict):
+        owner,kind=session(request,response);ident(cid)
+        if body.get("confirmed") is not True:fail("Подтвердите перенос старого плана")
+        with db() as c:
+            raw=c.execute("SELECT payload,version FROM atlas_campaigns WHERE owner=? AND id=?",(owner,cid)).fetchone()
+            if not raw:fail("Мероприятие не найдено",404)
+            if c.execute("SELECT 1 FROM atlas_archives WHERE owner=? AND campaign=?",(owner,cid)).fetchone():fail("Сначала восстановите мероприятие из архива",409)
+            old=json.loads(raw[0]);version=raw[1]
+            if old.get("workflow")=="campaign":return dict(old,version=version,summary=get_stats(c,old))
+            params=old.get("params",{}); rec=old.get("recommendations",{}); date=parse_date(old["selectedDate"]).isoformat()
+            links=c.execute("SELECT channel,code,target FROM atlas_links WHERE campaign=?",(cid,)).fetchall()
+            existing={ch:(code,target) for ch,code,target in links}
+            if kind=="demo" and any(t!="demo" for _,_,t in links):fail("Старый план содержит внешние ссылки; перенос требует отдельной проверки",409)
+            source="demo" if kind=="demo" else valid_https(params.get("registrationUrl",""))
+            if kind!="demo" and any(t!=source for _,_,t in links):fail("Старые адреса отличаются. Откройте прежний редактор для проверки",409)
+            picked=list(dict.fromkeys(old.get("selectedChannelIds",[])+list(existing)))
+            by_id={x.get("id"):x for x in rec.get("channels",[])}
+            if len(picked)>50 or any(k not in by_id for k in picked):fail("Не удалось однозначно связать старые каналы; данные сохранены",409)
+            goal=params.get("goal");goal=int(goal) if str(goal).isdigit() and 0<int(goal)<=10000000 else None
+            venue=next((x.get("name","") for x in params.get("venues",[]) if x.get("id")==next((d.get("venueId") for d in rec.get("recommendedDates",[]) if d.get("date")==date),None)),"")
+            tasks=[{"title":str(a.get("title",""))[:200],"due":parse_date(a["date"]).isoformat(),"done":a.get("done") is True} for a in old.get("actions",[]) if a.get("title") and a.get("date")]
+            start=parse_date(params.get("start",date)).isoformat();end=max(start,date,parse_date(params.get("end",date)).isoformat())
+            p={"workflow":"campaign","campaignId":cid,"title":str(params.get("title") or params.get("eventType") or "Мероприятие")[:180],"audience":str(params.get("audience") or "Уточнить аудиторию")[:240],"description":str(params.get("topic") or "")[:1500],"start":start,"end":end,"eventDate":date,"venue":venue[:180],"goal":goal,"budget":params.get("budget"),"registrationUrl":"" if kind=="demo" else source,"demoPreviewUrl":"https://example.org/reg" if kind=="demo" else "","demo":kind=="demo","tasks":tasks,"channels":[],"placements":[],"warnings":["Перенесено из старого плана. Исторические дни до переноса могли учитываться в UTC."]}
+            for k in picked:
+                info=by_id[k];channel_id=ident(k);url=str(info.get("url") or "");type_="telegram" if "t.me/" in url else "vk" if "vk.com/" in url else "email" if info.get("type")=="email" else "site" if url else "other"
+                ch={"id":channel_id,"type":type_,"name":str(info.get("name") or channel_id)[:150],"contact":url[:500],"evidence":str(info.get("evidence") or info.get("reason") or "")[:500]}
+                p["channels"].append(ch)
+                pid="legacy_"+__import__("hashlib").sha256(channel_id.encode()).hexdigest()[:20]
+                mat=old.get("materials",{}).get(k,{})
+                x={"id":pid,"channelId":channel_id,"date":next((a["date"] for a in old.get("actions",[]) if a.get("channelId")==k),max(start,moscow_day())),"text":str(mat.get("letter") if type_=="email" else mat.get("post") or "")[:4000],"status":"sent" if mat.get("sent") else "draft","proof":"","reason":"Перенос сохранённого плана","history":[],"revision":1}
+                if not x["text"] or x["text"]=="None":x["text"]=template(p,ch)
+                if k in existing:code,target=existing[k]
+                else:
+                    code=secrets.token_urlsafe(18);target=source if kind=="demo" else utm_target(source,cid,ch,pid,1)[0]
+                    c.execute("INSERT INTO atlas_links VALUES (?,?,?,?)",(code,cid,f"placement:{pid}:1",target))
+                c.execute("INSERT INTO atlas_placement_links VALUES (?,?,?,?,?)",(cid,pid,1,code,source))
+                x.update(code=code,link=short_base(request)+"/r/"+code,target=target)
+                if kind=="demo":x["illustrativeTarget"]=utm_target(p["demoPreviewUrl"],cid,ch,pid,1)[0]
+                p["placements"].append(x)
+            c.execute("INSERT INTO atlas_legacy_backups VALUES (?,?,?,?) ON CONFLICT(owner,campaign) DO NOTHING",(owner,cid,raw[0],version))
+            modified=utc();changed=c.execute("UPDATE atlas_campaigns SET payload=?,version=?,modified=? WHERE owner=? AND id=? AND version=?",(json.dumps(p,ensure_ascii=False),version+1,modified,owner,cid,version))
+            if changed.rowcount!=1:fail("Конфликт версии",409)
+            return dict(p,version=version+1,modifiedAt=modified,summary=get_stats(c,p))
+
+    @app.get("/api/campaigns/drafts")
+    def drafts(request:Request,response:Response):
         owner,_=session(request,response)
         with db() as c:
-            r=c.execute("SELECT payload FROM atlas_workflow_drafts WHERE owner=?",(owner,)).fetchone()
-            return json.loads(r[0]) if r else None
+            migrate_draft(c,owner)
+            rows=c.execute("SELECT payload FROM atlas_event_drafts WHERE owner=? AND campaign NOT IN (SELECT campaign FROM atlas_archives WHERE owner=?) ORDER BY modified DESC",(owner,owner)).fetchall()
+            return [json.loads(row[0]) for row in rows]
+
+    @app.get("/api/campaigns/draft")
+    def read_draft(request:Request,response:Response):
+        return next(iter(drafts(request,response)),None)
 
     @app.post("/api/campaigns/draft")
     def save_draft(request:Request,response:Response,body:dict):
         owner,_=session(request,response)
+        cid=ident(body.get("campaignId"))
         data=json.dumps(body,ensure_ascii=False,allow_nan=False)
         if len(data)>200000:fail("Черновик слишком большой")
-        with db() as c:c.execute("INSERT INTO atlas_workflow_drafts VALUES (?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload",(owner,data))
+        with db() as c:
+            migrate_draft(c,owner)
+            row=c.execute("SELECT owner,version FROM atlas_campaigns WHERE id=?",(cid,)).fetchone()
+            if row and row[0]!=owner:fail("Нет мероприятия",404)
+            if row and row[1]!=body.get("version"):fail("Версия изменилась",409)
+            c.execute("INSERT INTO atlas_event_drafts VALUES (?,?,?,?) ON CONFLICT(owner,campaign) DO UPDATE SET payload=excluded.payload,modified=excluded.modified",(owner,cid,data,utc()))
         return {"ok":True}
+
+    @app.get("/api/campaigns/{cid}/thread")
+    def thread(cid:str,request:Request,response:Response):
+        owner,_=session(request,response)
+        with db() as c:
+            owned(c,owner,cid)
+            row=c.execute("SELECT payload FROM atlas_event_threads WHERE owner=? AND campaign=?",(owner,cid)).fetchone()
+            return json.loads(row[0]) if row else []
+
+    @app.post("/api/campaigns/{cid}/thread")
+    def append_thread(cid:str,request:Request,response:Response,body:dict):
+        owner,_=session(request,response)
+        with db() as c:
+            owned(c,owner,cid)
+            entry={k:clean(body.get(k),limit,True) for k,limit in (("q",1000),("a",12000),("period",400),("mode",16))}
+            if entry["mode"] not in ("ai","rules"):fail("Неизвестный режим")
+            c.execute("INSERT INTO atlas_event_threads VALUES (?,?,?) ON CONFLICT(owner,campaign) DO UPDATE SET campaign=excluded.campaign",(owner,cid,"[]"))
+            row=c.execute("SELECT payload FROM atlas_event_threads WHERE owner=? AND campaign=?",(owner,cid)).fetchone()
+            history=(json.loads(row[0])+[entry])[-30:]
+            c.execute("UPDATE atlas_event_threads SET payload=? WHERE owner=? AND campaign=?",(json.dumps(history,ensure_ascii=False),owner,cid))
+            return history
 
     @app.post("/api/campaigns/schedule")
     def schedule(request:Request,response:Response,body:dict):
@@ -271,7 +368,8 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
                 changed=c.execute("UPDATE atlas_campaigns SET payload=?,version=?,modified=? WHERE owner=? AND id=? AND version=?",(raw,version,modified,owner,cid,row[2]))
                 if changed.rowcount!=1:fail("Конфликт версии",409)
             else:c.execute("INSERT INTO atlas_campaigns VALUES (?,?,?,?,?)",(cid,owner,raw,version,modified))
-            c.execute("DELETE FROM atlas_workflow_drafts WHERE owner=?",(owner,))
+            migrate_draft(c,owner)
+            c.execute("DELETE FROM atlas_event_drafts WHERE owner=? AND campaign=?",(owner,cid))
             return dict(p,version=version,modifiedAt=modified,summary=get_stats(c,p))
 
     @app.get("/api/campaigns/{cid}")
@@ -287,14 +385,14 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
             return p
 
     @app.get("/api/campaigns/{cid}/results")
-    def results(cid:str,request:Request,response:Response,start:str="",end:str=""):
+    def results(cid:str,request:Request,response:Response,start:str="",end:str="",channel:str=""):
         owner,_=session(request,response)
-        with db() as c:return get_stats(c,owned(c,owner,cid),start,end)
+        with db() as c:return get_stats(c,owned(c,owner,cid),start,end,channel)
 
     @app.get("/api/campaigns/{cid}/results.csv")
-    def results_csv(cid:str,request:Request,response:Response,start:str="",end:str="",sort:str="clicks"):
+    def results_csv(cid:str,request:Request,response:Response,start:str="",end:str="",sort:str="clicks",channel:str=""):
         owner,_=session(request,response)
-        with db() as c:out=get_stats(c,owned(c,owner,cid),start,end)
+        with db() as c:out=get_stats(c,owned(c,owner,cid),start,end,channel)
         stream=io.StringIO();w=csv.writer(stream)
         w.writerow(["Канал","Размещение","Дата","Статус","Переходы","Доля %","Регистрации","Конверсия %","Источник"])
         def cell(x):
@@ -333,6 +431,7 @@ def material_review(p,body,owner,reserve):
 
 def campaign_summary_advice(p,stats,body,owner,reserve):
     rows=stats["rows"];top=max(rows,key=lambda x:x["clicks"],default=None)
+    if not rows:return {"mode":"rules","action":"promote","message":"Нет размещений. Создайте первую ссылку в разделе «Продвижение».","placementId":None}
     grouped={}
     for row in rows:
         grouped.setdefault(row["channelId"],[]).append(row)

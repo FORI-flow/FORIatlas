@@ -223,7 +223,7 @@ def reserve_ai(day,owner):
 @app.get("/api/health")
 def health():
     with db() as c: c.execute("SELECT 1")
-    return {"ok":True,"version":"0.6.6","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
+    return {"ok":True,"version":"0.7.0","database":"postgresql" if DB else "sqlite","modelConfigured":bool(os.getenv("ATLAS_MODEL")),"demoEnabled":DEMO}
 @app.get("/api/session")
 def get_session(request:Request,response:Response):
     owner,kind=session(request,response)
@@ -258,6 +258,9 @@ def reset(request:Request,response:Response):
         c.execute("DELETE FROM atlas_archives WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_campaigns WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_drafts WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_legacy_backups WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_event_threads WHERE owner=?",(owner,))
+        c.execute("DELETE FROM atlas_event_drafts WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_workflow_drafts WHERE owner=?",(owner,))
         c.execute("DELETE FROM atlas_catalog WHERE owner=?",(owner,))
     return {"ok":True}
@@ -505,9 +508,9 @@ def campaign_advice(request:Request,response:Response,body:dict):
     with db() as c:
         p=campaign(c,owner,body.get("campaignId"))
         if p.get("workflow")=="campaign":
-            manual_stats=workflow.get_stats(c,p,body.get("start"),body.get("end"))
+            manual_stats=workflow.get_stats(c,p,body.get("start"),body.get("end"),body.get("channel"))
             if body.get("compareFrom") and body.get("compareTo"):
-                previous=workflow.get_stats(c,p,body["compareFrom"],body["compareTo"])
+                previous=workflow.get_stats(c,p,body["compareFrom"],body["compareTo"],body.get("channel"))
                 manual_stats["previous"]={k:previous[k] for k in ("clicks","signups")}
         else:manual_stats=None
         if manual_stats is None:

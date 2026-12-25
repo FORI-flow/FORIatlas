@@ -57,6 +57,44 @@ class CampaignTests(unittest.TestCase):
         old=p.copy();p=self.save(p);self.assertEqual(self.a.post("/api/campaigns",json=old).status_code,409)
         self.b.post("/api/reset",json={});self.assertEqual(self.a.get(f"/api/campaigns/{c}").status_code,200)
         self.a.post("/api/reset",json={});self.assertEqual(self.b.get("/r/"+codes[0]).status_code,404)
+    def test_event_drafts_thread_access_and_migration(self):
+        a=sample();b=sample();b["title"]="Second event"
+        self.assertEqual(self.a.post("/api/campaigns/draft",json=a).status_code,200)
+        self.assertEqual(self.a.post("/api/campaigns/draft",json=b).status_code,200)
+        self.assertEqual({x["campaignId"] for x in self.a.get("/api/campaigns/drafts").json()},{a["campaignId"],b["campaignId"]})
+        self.assertEqual(self.b.get("/api/campaigns/drafts").json(),[])
+        a=self.save(a);b=self.save(b);aid=a["campaignId"];bid=b["campaignId"]
+        path=lambda cid:f"/api/campaigns/{cid}/thread"
+        msg={"q":"First","a":"Only event A","period":"All","mode":"rules"}
+        self.assertEqual(self.a.post(path(aid),json=msg).status_code,200)
+        self.assertEqual(self.a.get(path(bid)).json(),[])
+        self.assertEqual(self.a.get(path(aid)).json(),[msg])
+        self.assertEqual(self.b.get(path(aid)).status_code,404)
+        self.assertEqual(self.b.post(path(aid),json=msg).status_code,404)
+        self.assertEqual(self.b.post("/api/campaigns/draft",json=a).status_code,404)
+        self.assertEqual(self.b.post("/api/reset",json={}).status_code,200)
+        self.assertEqual(self.a.get(path(aid)).json(),[msg])
+        self.assertEqual(self.a.post("/api/reset",json={}).status_code,200)
+        self.assertEqual(self.a.get(path(aid)).status_code,404)
+    def test_convert_legacy_preserves_tracking_and_tasks(self):
+        params={"eventType":"Семинар","title":"МИРЭА ПИТЧ","topic":"Предпринимательство","audience":"Студенты","city":"Долгопрудный","budget":0,"start":"2027-01-15","end":"2027-01-30","venues":[{"id":"room","name":"МФТИ","availableDates":["2027-01-25"],"cost":0}],"constraints":{"excludedDates":[]},"goal":"50"}
+        rec=self.a.post("/api/plan",json=params).json();cid=uuid.uuid4().hex;ch=rec["channels"][0]["id"]
+        old=dict(campaignId=cid,params=params,recommendations=rec,selectedDate=rec["recommendedDates"][0]["date"],selectedChannelIds=[ch],actions=rec["actions"],links={})
+        self.assertEqual(self.a.post("/api/plans",json=old).status_code,200)
+        link=self.a.post("/api/links",json={"campaignId":cid,"positionId":ch,"registrationUrl":"demo"}).json();code=link["code"]
+        self.b.get("/r/"+code,headers={"user-agent":"Mozilla/5.0","sec-fetch-mode":"navigate"},follow_redirects=False)
+        self.b.post("/api/register",json={"code":code,"submissionId":"old-registration"})
+        path=f"/api/campaigns/{cid}/convert"
+        self.assertEqual(self.b.post(path,json={"confirmed":True}).status_code,404)
+        self.assertEqual(self.a.post(path,json={}).status_code,400)
+        response=self.a.post(path,json={"confirmed":True});self.assertEqual(response.status_code,200,response.text)
+        data=response.json();self.assertEqual(data["campaignId"],cid);self.assertEqual(data["goal"],50);self.assertEqual(len(data["tasks"]),len(old["actions"]));self.assertEqual(data["placements"][0]["code"],code)
+        self.assertEqual(data["summary"]["clicks"],1);self.assertEqual(data["summary"]["signups"],1)
+        self.assertEqual(self.a.get("/api/plans").json(),[])
+        self.assertEqual(self.b.get("/r/"+code,headers={"user-agent":"Mozilla/5.0","sec-fetch-mode":"navigate"},follow_redirects=False).headers["location"],"/register?code="+code)
+        self.assertEqual(self.a.post(path,json={"confirmed":True}).json()["version"],data["version"])
+        self.assertEqual(self.save(data)["placements"][0]["code"],code)
+        with sqlite3.connect(self.db) as c:self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_legacy_backups WHERE campaign=?",(cid,)).fetchone()[0],1)
     def test_real_utm_migration_versions(self):
         real=TestClient(mvp.app);real.post("/api/login",json={"password":"test-only"})
         p=sample();p["registrationUrl"]="https://example.org/app?a=1&a=2&name=%D0%90&utm_source=old#end"
