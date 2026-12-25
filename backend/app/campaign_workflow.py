@@ -2,6 +2,7 @@
 New placement/version metadata maps to the existing atlas_links and click tables.
 """
 import csv
+import hashlib
 import io
 import ipaddress
 import json
@@ -174,8 +175,16 @@ def get_stats(c,p,start=None,end=None,channel=""):
                 for d,n in c.execute("SELECT day,COUNT(*) FROM atlas_registrations WHERE code=? GROUP BY day",(code,)).fetchall():
                     if (not start or d>=start) and (not end or d<=end):signs[d]=signs.get(d,0)+n
         for d,v in signs.items():signup_days[d]=signup_days.get(d,0)+v
+        # A clearly marked teaching dataset is separate from recorded clicks.
+        baseline=p.get("demoBaseline",{}).get(x["id"],[]) if p.get("demo") else []
+        for d,click_count,signup_count in baseline:
+            if (not start or d>=start) and (not end or d<=end):
+                clicks[d]=clicks.get(d,0)+click_count
+                if known:
+                    signs[d]=signs.get(d,0)+signup_count
+                    signup_days[d]=signup_days.get(d,0)+signup_count
         n=sum(clicks.values()); signups=sum(signs.values()) if known else None
-        out.append({"placementId":x["id"],"channelId":x["channelId"],"channel":cmap[x["channelId"]]["name"],"type":cmap[x["channelId"]]["type"],"date":x["date"],"status":x["status"],"confirmed":x["status"]=="published" and bool(x["proof"]),"clicks":n,"signups":signups,"conversion":round(signups/n*100,1) if signups is not None and n else None,"days":[{"date":d,"clicks":v} for d,v in sorted(clicks.items())],"registrationSource":"Тестовая форма Atlas" if known else "Нет данных о регистрациях","linkVersions":len(links)})
+        out.append({"placementId":x["id"],"channelId":x["channelId"],"channel":cmap[x["channelId"]]["name"],"type":cmap[x["channelId"]]["type"],"date":x["date"],"status":x["status"],"confirmed":x["status"]=="published" and bool(x["proof"]),"clicks":n,"signups":signups,"conversion":round(signups/n*100,1) if signups is not None and n else None,"days":[{"date":d,"clicks":v} for d,v in sorted(clicks.items())],"registrationSource":("Учебные данные + тестовая форма Atlas" if p.get("demoBaseline") else "Тестовая форма Atlas") if known else "Нет данных о регистрациях","linkVersions":len(links)})
     total=sum(x["clicks"] for x in out); days={}
     for x in out:
         x["share"]=round(x["clicks"]/total*100,1) if total else None
@@ -188,6 +197,39 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
         p=campaign(c,owner,cid)
         if p.get("workflow")!="campaign":fail("Кампания не найдена",404)
         return p
+
+    @app.post("/api/demo/ready")
+    def ready_demo(request:Request,response:Response):
+        owner,kind=session(request,response)
+        if kind!="demo":fail("Учебный пример доступен только в деморежиме",403)
+        cid="ready-"+hashlib.sha256(owner.encode()).hexdigest()[:32]
+        today=parse_date(moscow_day())
+        d=lambda offset:(today+timedelta(days=offset)).isoformat()
+        with db() as c:
+            existing=c.execute("SELECT payload FROM atlas_campaigns WHERE owner=? AND id=?",(owner,cid)).fetchone()
+            if existing:
+                p=owned(c,owner,cid)
+                c.execute("DELETE FROM atlas_archives WHERE campaign=? AND owner=?",(cid,owner))
+                return dict(p,summary=get_stats(c,p))
+            chs=[{"id":"club","type":"telegram","name":"Telegram студенческого клуба","contact":"","evidence":"Учебный канал"},
+                 {"id":"partner","type":"telegram","name":"Telegram партнёра","contact":"","evidence":"Учебный канал"}]
+            p={"workflow":"campaign","campaignId":cid,"title":"ИИ-интенсив для студентов · учебный пример","audience":"Студенты и начинающие предприниматели","description":"Двухчасовой практикум: проверка бизнес-гипотез и создание первого прототипа с ИИ. Вымышленное мероприятие для проверки Atlas.","start":d(-6),"end":d(3),"eventDate":d(5),"venue":"Учебная аудитория","goal":100,"budget":0,"registrationUrl":"","demoPreviewUrl":"https://example.org/reg","demo":True,"channels":chs,"placements":[],"warnings":[],"tasks":[{"title":"Подготовить анонс и две ссылки","due":d(-6),"done":True},{"title":"Проверить результаты продвижения","due":d(0),"done":False},{"title":"Подготовить повторный анонс","due":d(1),"done":False}],"demoBaseline":{}}
+            sample=[([12,22,18,31,24,44,35],[3,6,6,10,7,13,11]),([7,9,13,16,10,19,20],[1,1,2,2,2,3,3])]
+            for ch,(clicks,signs) in zip(chs,sample):
+                pid="post-"+ch["id"];code=secrets.token_urlsafe(18)
+                x={"id":pid,"channelId":ch["id"],"date":d(-6),"text":template(p,ch),"status":"published","proof":"","reason":"Условная публикация в учебном примере","history":[],"code":code,"link":short_base(request)+"/r/"+code,"target":"demo","revision":1,"illustrativeTarget":utm_target(p["demoPreviewUrl"],cid,ch,pid,1)[0]}
+                p["placements"].append(x)
+                p["demoBaseline"][pid]=[[d(i-6),n,k] for i,(n,k) in enumerate(zip(clicks,signs))]
+            modified=utc()
+            # Idempotent under simultaneous requests; fixture has no access to other owners.
+            claimed=c.execute("INSERT INTO atlas_campaigns VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING",(cid,owner,json.dumps(p,ensure_ascii=False),1,modified))
+            if claimed.rowcount!=1:
+                existing=owned(c,owner,cid)
+                return dict(existing,summary=get_stats(c,existing))
+            for x in p["placements"]:
+                c.execute("INSERT INTO atlas_links VALUES (?,?,?,?)",(x["code"],cid,f"placement:{x['id']}:1","demo"))
+                c.execute("INSERT INTO atlas_placement_links VALUES (?,?,?,?,?)",(cid,x["id"],1,x["code"],"demo"))
+            return dict(p,version=1,modifiedAt=modified,summary=get_stats(c,p))
 
     @app.get("/api/campaigns")
     def list_campaigns(request:Request,response:Response):
@@ -316,6 +358,7 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
             old=json.loads(row[1]) if row else None
             if old and old.get("workflow")!="campaign":fail("Кампания не найдена",404)
             p=normalize(body,old)
+            if kind=="demo" and old and old.get("demoBaseline"):p["demoBaseline"]=old["demoBaseline"]
             if kind=="demo":return {"warnings":[],"targets":[]}
             value=valid_https(p["registrationUrl"]); targets=[]; warnings=set()
             cmap={x["id"]:x for x in p["channels"]}
@@ -337,6 +380,7 @@ def register_routes(app,db,session,campaign,utc,reserve_ai):
             if old and old.get("workflow")!="campaign":fail("Кампания не найдена",404)
             if row and row[2]!=body.get("version"):fail("Конфликт версии. Обновите кампанию.",409)
             p=normalize(body,old)
+            if kind=="demo" and old and old.get("demoBaseline"):p["demoBaseline"]=old["demoBaseline"]
             target_source="demo" if kind=="demo" else valid_https(p["registrationUrl"])
             p["demo"]=kind=="demo";p["registrationUrl"]="" if kind=="demo" else target_source
             p["demoPreviewUrl"]=(valid_https(p["demoPreviewUrl"]) if p["demoPreviewUrl"] else "https://example.org/reg") if kind=="demo" else ""

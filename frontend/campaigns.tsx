@@ -109,6 +109,7 @@ type Campaign = {
   placements: Placement[];
   version?: number;
   demo?: boolean;
+  demoBaseline?: Record<string, [string,number,number][]>;
   summary?: Results;
   warnings?: string[];
 };
@@ -359,6 +360,15 @@ export default function CampaignWorkspace({
       ]);
       setList(l);
       setDrafts(d);
+      if (demo && new URLSearchParams(location.search).get("demo")==="ready") {
+        const p:Campaign=await req("demo/ready",{});
+        setList([p,...l.filter((x:Campaign)=>x.campaignId!==p.campaignId)]);
+        await fetchResults(p,"","","");
+        setItem(field(p));setView("results");setPane("Обзор");sessionStorage.setItem("desk",p.campaignId);
+        setArchives(a);
+        const url=new URL(location.href);url.searchParams.delete("demo");window.history.replaceState(null,"",url);
+        return;
+      }
       if (seed && screen === 11) {
         const p = create(),
           channelId = id();
@@ -777,7 +787,7 @@ export default function CampaignWorkspace({
   const records = [
     ...list.map((p) => ({
       id: p.campaignId,
-      title: p.title,
+      title: p.demoBaseline && !p.title.includes("учебный пример") ? p.title+" · учебный пример" : p.title,
       date: p.eventDate,
       status:
         p.end < today ? "Завершено" : p.start > today ? "Скоро" : "Идёт набор",
@@ -1148,6 +1158,7 @@ export default function CampaignWorkspace({
         <div className="desk-page-title"><h1>{pane}</h1>{links&&dirty&&<button className="primary" disabled={busy} onClick={()=>save()}>Сохранить</button>}</div>
         <div className="atlas-tabs desk-mobile-tabs">{["Обзор","Аналитика","Продвижение","Планирование","Настройки"].map(t=><button key={t} disabled={busy||(dirty&&["Обзор","Аналитика"].includes(t))} aria-pressed={pane===t} onClick={()=>navigate(t)}>{t}</button>)}</div>
       </> : <h1 className="new-event-title">Новое мероприятие</h1>}
+      {item.demoBaseline && <div className="ready-demo-note" role="note"><strong>Учебные данные</strong><span>Вымышленная кампания: исходно 280 переходов и 70 тестовых регистраций. Новые действия по ссылкам добавляются к примеру. Это не результаты реального мероприятия.</span></div>}
       {drawer && item.version && (
         <div className={"assistantDesk"+(expanded?" assistant-expanded":"")} role="dialog" aria-label="ИИ-помощник">
           <div className="assistant-top"><div className="assistant-head-actions"><button className="assistant-icon" title="Показать вопросы" aria-label="Показать вопросы" onClick={()=>setShowPrompts(!showPrompts)}><MessageCircle size={17}/></button></div><b>ИИ-помощник</b><div className="assistant-head-actions"><button className="assistant-icon expand-assistant" aria-label={expanded?"Уменьшить панель":"Расширить панель"} onClick={()=>setExpanded(!expanded)}><PanelRightClose size={17}/></button><button className="assistant-icon" aria-label="Закрыть" onClick={()=>{toggle(false);setExpanded(false)}}><X size={19}/></button></div></div>
@@ -1225,6 +1236,11 @@ export default function CampaignWorkspace({
               )}
             </select>
 {drafts.map(d=><button key={d.campaignId} disabled={busy} onClick={()=>begin(d,true)} aria-label="Продолжить черновик">Продолжить черновик · {d.title||"Без названия"}</button>)}
+            {demo && <button className="primary" disabled={busy} onClick={()=>run(async()=>{
+                const p:Campaign=await req("demo/ready",{});
+                setList(old=>[p,...old.filter(x=>x.campaignId!==p.campaignId)]);
+                await fetchResults(p,"","","");setItem(field(p));setView("results");setPane("Обзор");sessionStorage.setItem("desk",p.campaignId);
+              })}>Готовый демо-план</button>}
             {demo && (
               <button onClick={() => begin(create(true))}>
                 Попробовать демо

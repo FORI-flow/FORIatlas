@@ -57,6 +57,39 @@ class CampaignTests(unittest.TestCase):
         old=p.copy();p=self.save(p);self.assertEqual(self.a.post("/api/campaigns",json=old).status_code,409)
         self.b.post("/api/reset",json={});self.assertEqual(self.a.get(f"/api/campaigns/{c}").status_code,200)
         self.a.post("/api/reset",json={});self.assertEqual(self.b.get("/r/"+codes[0]).status_code,404)
+    def test_ready_demo_isolated_baseline_and_real_test_increment(self):
+        mvp.rate.clear();self.addCleanup(mvp.rate.clear)
+        path="/api/demo/ready"
+        a=self.a.post(path,json={});self.assertEqual(a.status_code,200,a.text)
+        p=a.json();cid=p["campaignId"];code=p["placements"][0]["code"]
+        b=self.b.post(path,json={}).json()
+        self.assertNotEqual(b["campaignId"],cid)
+        self.assertNotEqual(b["placements"][0]["code"],code)
+        self.assertEqual(self.b.get(f"/api/campaigns/{cid}").status_code,404)
+        self.assertEqual(p["summary"]["clicks"],280);self.assertEqual(p["summary"]["signups"],70)
+        self.assertEqual([x["clicks"] for x in p["summary"]["rows"]],[186,94])
+        self.assertEqual([x["signups"] for x in p["summary"]["rows"]],[56,14])
+        self.assertEqual(sum(x["clicks"] for x in p["summary"]["days"]),280)
+        self.assertEqual(sum(x["clicks"] for x in p["summary"]["signupDays"]),70)
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_clicks").fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM atlas_registrations").fetchone()[0],0)
+        self.assertEqual(self.a.post(path,json={}).json()["campaignId"],cid)
+        self.assertEqual(self.a.get(f"/api/campaigns/{cid}/results?start={w.moscow_day()}").json()["clicks"],55)
+        self.b.get("/r/"+code,headers={"user-agent":"Mozilla/5.0","sec-fetch-mode":"navigate"},follow_redirects=False)
+        self.b.post("/api/register",json={"code":code,"submissionId":"ready-test"})
+        stats=self.a.get(f"/api/campaigns/{cid}/results").json()
+        self.assertEqual((stats["clicks"],stats["signups"]),(281,71))
+        self.assertEqual(self.b.post(path,json={}).json()["summary"]["clicks"],280)
+        self.assertIn("Учебные данные",self.a.get(f"/api/campaigns/{cid}/results.csv").text)
+        p["demoBaseline"]={"post-club":[[w.moscow_day(),9999,9999]]}
+        saved=self.save(p);self.assertEqual(saved["summary"]["clicks"],281)
+        self.assertEqual(self.save(dict(sample(),demoBaseline=p["demoBaseline"]))["summary"]["clicks"],0)
+        real=TestClient(mvp.app);real.post("/api/login",json={"password":"test-only"})
+        self.assertEqual(real.post(path,json={}).status_code,403)
+        self.a.post("/api/reset",json={})
+        self.assertEqual(self.b.post(path,json={}).json()["summary"]["clicks"],280)
+        self.assertEqual(self.a.post(path,json={}).json()["summary"]["clicks"],280)
     def test_event_drafts_thread_access_and_migration(self):
         a=sample();b=sample();b["title"]="Second event"
         self.assertEqual(self.a.post("/api/campaigns/draft",json=a).status_code,200)
